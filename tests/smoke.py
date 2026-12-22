@@ -26,7 +26,7 @@ with socket.socket() as probe:
 with tempfile.TemporaryDirectory() as work:
     env = dict(os.environ, HOME=work, LOCALAPPDATA=work)
     env.pop("DCHAT_HUB_URL",None)
-    p = subprocess.Popen([str(exe),"mcp"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env)
+    p = subprocess.Popen([str(exe),"mcp"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,encoding="utf-8",env=env)
     try:
         assert call("initialize",{"protocolVersion":"2025-06-18"})["result"]["protocolVersion"]=="2025-06-18"
         assert [t["name"] for t in call("tools/list",{})["result"]["tools"]]==["dchat_open"]
@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as work:
         assert call("resources/list",{})["result"]["resources"]==[]
         res=call("tools/call",{"name":"dchat_open","arguments":{}})
         assert res["result"]["content"]==[{"text":"[打开私聊]("+url+"/)","type":"text"}],res
-        assert subprocess.check_output([str(exe),'start'],env=env,text=True).strip()==url+'/'
+        assert subprocess.check_output([str(exe),'start'],env=env,encoding='utf-8').strip()==url+'/'
         for path in ("/","/app.js","/style.css"):assert http(path)[0]==200
         h={"X-DChat":"1"}
         assert http("/api/state")[0]==403
