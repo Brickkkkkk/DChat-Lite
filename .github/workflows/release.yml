@@ -40,7 +40,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-15-intel
             file: dchat-lite
           - os: windows-2025
             file: dchat-lite.exe
@@ -66,6 +66,19 @@ jobs:
           cargo +stable test --locked --release
           cargo +stable test --locked --release offline_pair -- --ignored
           python tests/smoke.py target/release/${{ matrix.file }}
+      # Hosted ARM machines may be unavailable. Run tests on this Mac,
+      # then build the same sources for Apple silicon with the macOS SDK.
+      - name: Build and verify the Apple silicon executable
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add --toolchain stable aarch64-apple-darwin
+          cargo +stable build --release --locked --target aarch64-apple-darwin
+          arm=target/aarch64-apple-darwin/release/dchat-lite
+          test "$(lipo -archs "$arm")" = arm64
+          codesign --verify "$arm"
+          cp "$arm" target/release/dchat-lite
       - name: Test WorkBuddy installation in an isolated Windows profile
         if: runner.os == 'Windows'
         shell: powershell
