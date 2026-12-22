@@ -22,14 +22,14 @@ jobs:
       - id: source
         run: |
           set -euo pipefail
-          if test -f DeepChat-v0.5.0-source.zip; then
-            echo '268626767089e7125f809c0dfc49d7643cf22fe4a627d2786eb6c802bfd1011c  DeepChat-v0.5.0-source.zip' | sha256sum -c -
-            unzip -oq DeepChat-v0.5.0-source.zip
-            git rm DeepChat-v0.5.0-source.zip
+          if test -f DeepChat-v0.6.0-source.zip; then
+            echo '718076024a22e055668386c95087cfc56807248d2285dd841cec661d5881d6fb  DeepChat-v0.6.0-source.zip' | sha256sum -c -
+            unzip -oq DeepChat-v0.6.0-source.zip
+            git rm DeepChat-v0.6.0-source.zip
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add -A
-            git commit -m 'Add invitation-only registration, confirmed friends and enrollment limits'
+            git commit -m 'Add private email sign-in, shared contacts, Android chat and device revocation'
             git push origin HEAD:main
           fi
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -62,9 +62,10 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install stable --profile minimal --no-self-update
+          npm ci --prefix android/chat --ignore-scripts --no-fund --no-audit
           cargo +stable build --locked --release
           cargo +stable test --locked --release
-          cargo +stable test --locked --release offline_pair -- --ignored
+          cargo +stable test --locked --release -- --ignored
           python tests/smoke.py target/release/${{ matrix.file }}
       # Hosted ARM machines may be unavailable. Run tests on this Mac,
       # then build the same sources for Apple silicon with the macOS SDK.
@@ -128,6 +129,8 @@ jobs:
           node --check mobile/public/app.js
           node --check mobile/public/api.js
           node mobile/start.mjs --check
+          npm ci --prefix android/chat --ignore-scripts --no-fund --no-audit
+          node --test android/chat/session.test.js
           bash android/build.sh
           python3 -m unittest discover -s deploy
       - uses: actions/download-artifact@v4
@@ -143,20 +146,14 @@ jobs:
           chmod 644 bin/dchat-lite.exe
           python3 tools/package.py bin/dchat-lite bin/dchat-lite.exe
           (cd release && sha256sum -c SHA256SUMS)
-      - name: Verify and carry forward the existing signed Android client
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh release download v0.4.0 --pattern DeepChat-Android-0.4.0.apk --dir release
-          echo 'a0f8aa0b6a0e38f128a3c60e600a585ea9e4179ced6d10670bc83f253aa07683  DeepChat-Android-0.4.0.apk' >> release/SHA256SUMS
-          (cd release && sha256sum -c SHA256SUMS)
+          # Maintainer attaches the signed Android package after publication.
+          echo '074b5f5eb68ddff4ea76d4ee1fc0fb26ee5f42bc7529a9af17ea4b0b8c7baff2  DeepChat-Android-0.6.0.apk' >> release/SHA256SUMS
       - name: Publish the installable Git package, plugin index and release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.5.0
+          tag=v0.6.0
           if git ls-remote --exit-code --tags origin refs/tags/$tag; then
             echo 'Existing release tag left untouched.' >&2
             exit 1
@@ -171,4 +168,4 @@ jobs:
           git tag "$tag"
           git push --atomic origin HEAD:main "refs/tags/$tag"
           gh release create "$tag" --verify-tag --title "DeepChat $tag" \
-            --notes-file RELEASE.md release/*.zip release/DeepChat-Android-0.4.0.apk release/SHA256SUMS
+            --notes-file RELEASE.md release/*.zip release/SHA256SUMS
