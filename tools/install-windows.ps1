@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
     throw 'This installer requires 64-bit Windows.'
 }
-$version = 'v0.3.0'
+$version = 'v0.4.0'
 $isDSH = $Target -eq 'DSH'
 if ($isDSH) { $Target = 'DSH' } else { $Target = 'WorkBuddy' }
 $name = "DeepChat-$Target-Windows-x64"
@@ -44,7 +44,7 @@ if ($isDSH) {
     $parent = Join-Path $env:LOCALAPPDATA 'DeepChat'
     $destination = Join-Path $parent "DSH-$version"
     $prefix = "$name/"
-    $files = @('package.json', 'cordis.patch.yml', 'index.js', 'client.js', 'locale/en.json', 'locale/zh.json', 'bin/dchat-lite.exe', 'README.md')
+    $files = @('package.json', 'cordis.patch.yml', 'index.js', 'client.js', 'locale/en.json', 'locale/zh.json', 'bin/dchat-lite.exe', 'mobile/dsh-wallet.mjs', 'mobile/wallet-link.mjs', 'README.md')
 } else {
     $parent = Join-Path $env:USERPROFILE '.workbuddy'
     if (-not (Test-Path -LiteralPath $parent -PathType Container)) {

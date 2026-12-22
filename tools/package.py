@@ -27,6 +27,9 @@ for key,title,binary,target in (
             for item in ('index.js', 'client.js', 'cordis.patch.yml', 'package.json'):
                 shutil.copyfile(base/item, tree/item)
             shutil.copytree(base/'locale', tree/'locale')
+            (tree/'mobile').mkdir()
+            for item in ('dsh-wallet.mjs','wallet-link.mjs'):
+                shutil.copyfile(base/'mobile'/item, tree/'mobile'/item)
         bindir=tree/target
         bindir.mkdir(parents=True,exist_ok=True)
         shutil.copy2(binary,bindir/binary.name)
@@ -42,4 +45,19 @@ for key,title,binary,target in (
         archive(dest,tree)
         digests.append(hashlib.sha256(dest.read_bytes()).hexdigest()+'  '+dest.name)
         print(dest.name,round(dest.stat().st_size/1048576,2),'MiB')
+# Keep a strict source allowlist. Do not include any profile, SDK or test data.
+with TemporaryDirectory() as tmp:
+    tree=Path(tmp)/'DeepChat-Agent-Desktop'
+    tree.mkdir()
+    (tree/'public').mkdir()
+    for item in ('README.md','Start-Mac.command','Start-Windows.cmd','start.mjs','config.mjs','pairing.mjs',
+                 'agents.mjs','balances.mjs','server.mjs','wallet-link.mjs','dsh-wallet.mjs',
+                 'public/api.js','public/app.js','public/index.html','public/manifest.webmanifest',
+                 'public/style.css','public/sw.js','public/logo.png','public/icon-192.png','public/icon-512.png'):
+        shutil.copy2(base/'mobile'/item,tree/item)
+    (tree/'Start-Mac.command').chmod(0o755)
+    dest=out/(tree.name+'.zip')
+    archive(dest,tree)
+    digests.append(hashlib.sha256(dest.read_bytes()).hexdigest()+'  '+dest.name)
+    print(dest.name,round(dest.stat().st_size/1048576,2),'MiB')
 (out/'SHA256SUMS').write_text('\n'.join(digests)+'\n')

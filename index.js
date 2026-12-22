@@ -1,4 +1,6 @@
-// The DSH host only starts the local service. It has no API for exchanging private messages.
+// The local DSH entry never reads a conversation. The optional wallet bridge
+// answers short-lived local requests with amounts only.
+import { watchWallet } from './mobile/wallet-link.mjs'
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -23,6 +25,7 @@ function localRequest(req) {
 }
 
 export function apply(ctx) {
+  ctx.inject?.(['deepseekAccount'], accountCtx => { watchWallet(accountCtx) })
   let starting
   const dispose = ctx.webServer.register({
     kind: 'exact', path: route, auth: 'required',

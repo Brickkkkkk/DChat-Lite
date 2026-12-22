@@ -1,13 +1,13 @@
 :root {
   color-scheme: light;
-  --bg: #f8f8f5;
+  --bg: #f7f9fe;
   --surface: #fff;
   --ink: #1b302e;
   --dim: #637470;
   --edge: #e2e7e3;
-  --tint: #e9efeb;
-  --brand: #0f6259;
-  --accent: #11695e;
+  --tint: #ebf0ff;
+  --brand: #3454db;
+  --accent: #3454db;
   --on-brand: #fff;
   --live: #159476;
   --danger: #ae3a3c;
@@ -22,14 +22,14 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #13201e;
-    --surface: #1b2c29;
+    --bg: #151925;
+    --surface: #202636;
     --ink: #edf5f3;
     --dim: #a6b9b3;
     --edge: #31443f;
-    --tint: #233834;
-    --brand: #146e63;
-    --accent: #80d5bf;
+    --tint: #28324a;
+    --brand: #354ec6;
+    --accent: #9fb5ff;
     --live: #54c6a7;
     --danger: #fc9c99;
     --shade: rgb(0 0 0 / 18%);

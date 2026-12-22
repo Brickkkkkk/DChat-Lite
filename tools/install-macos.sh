@@ -7,7 +7,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || fail '需要 Apple 芯片的 Mac。'
 [[ $# -le 1 ]] || fail 'Usage: bash tools/install-macos.sh [codex|dsh]'
 [[ -n "$HOME" && "$HOME" == /* ]] || fail '未找到当前用户的主目录。'
-version=v0.3.0
+version=v0.4.0
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 release="$root/release"
 files=(Install.command README.md Usage.md)
@@ -29,7 +29,7 @@ case "${1:-codex}" in
     dsh)
         target=DSH
         binary=bin/dchat-lite
-        files+=(client.js cordis.patch.yml index.js package.json locale/en.json locale/zh.json)
+        files+=(client.js cordis.patch.yml index.js package.json locale/en.json locale/zh.json mobile/dsh-wallet.mjs mobile/wallet-link.mjs)
         ;;
     *) fail 'Usage: bash tools/install-macos.sh [codex|dsh]' ;;
 esac

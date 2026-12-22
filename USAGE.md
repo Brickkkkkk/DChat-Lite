@@ -1,6 +1,6 @@
-# DeepChat 0.3.0  ·  双人文字私聊
+# DeepChat 0.4.0  ·  双人文字私聊
 
-本地插件试用版。两个人分别安装一个适配自己客户端的包，无需共享 AI 账号、项目、会话或电脑操作权限。DeepChat 原名 DChat Lite，保留 Lite 的设备码和配对。更早的独立应用 DChat 使用另一套配对。
+使用安卓联系人和余额功能见[手机端说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.4.0/mobile/README.md)。以下说明适用于真人私聊插件。两个人分别安装一个适配自己客户端的包，无需共享 AI 账号、项目、会话或电脑操作权限。DeepChat 原名 DChat Lite，保留 Lite 的设备码和配对。更早的独立应用 DChat 使用另一套配对。
 
 ## 两人第一次使用
 
@@ -21,7 +21,7 @@
 
 ## 可选的私有离线信箱
 
-**双方无法同时打开私聊页时才考虑开启。** 加入后，新消息改用下述投递方式，先前本机排队的消息仍只通过 P2P 发送。 一人按[部署说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.3.0/DEPLOY.md)部署，分别给两台设备签发不同的邀请。通过可信渠道私下交给对方，每份有效 10 分钟且只能用一次。双方在右上角「… → 聊天设置 → 私有离线信箱」粘贴，核对域名与管理员提供的一致再确认。信箱邀请不能替代设备码配对。请勿把邀请交给 AI。
+**双方无法同时打开私聊页时才考虑开启。** 加入后，新消息改用下述投递方式，先前本机排队的消息仍只通过 P2P 发送。 一人按[部署说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.4.0/DEPLOY.md)部署，分别给两台设备签发不同的邀请。通过可信渠道私下交给对方，每份有效 10 分钟且只能用一次。双方在右上角「… → 聊天设置 → 私有离线信箱」粘贴，核对域名与管理员提供的一致再确认。信箱邀请不能替代设备码配对。请勿把邀请交给 AI。
 
 - 在线时优先点对点发送。双方都已加入同一个信箱，直发不可用或未收到确认时，才尝试异步投递。显示「已投递信箱」只表示信箱已接收。24 小时内未取走会过期。私聊页可见且未遮挡时约每分钟自动收一次，每批最多 10 条，设置中也能立即收取。
 - 接收服务验证发送方、收件方、消息编号和内容后收进内存并确认。服务端随后移除密文。已收消息仍会随本机服务退出而清空。直发和信箱使用同一套收件编号去重。已经投递的留言无法撤回。过期消息不可再领取，数据库后台清理可能延后。
@@ -37,4 +37,4 @@
 
 ## 源码与验证
 
-Rust 1.100。项目内执行 `cargo build --locked --release`。Windows 在 Windows x64 环境编译，Mac 在 Apple 芯片环境编译。运行 `cargo test --locked --release`、`node --test plugin.test.mjs` 和 `python3 tests/smoke.py <本机可执行文件>`。集成测试使用回环地址与临时目录。有 Node 22 和 Python 3 时，还可运行 `cargo test --release --locked offline_pair -- --ignored`，以及 `npm --prefix cloud test` 和 `python3 -m unittest discover -s deploy`。使用 `python3 tools/package.py <Mac二进制> <Windows二进制>` 生成四个发布包。程序不依赖另外安装的 Node 或 Python 运行时，DSH 插件脚本由宿主执行。
+Rust 1.100。项目内执行 `cargo build --locked --release`。Windows 在 Windows x64 环境编译，Mac 在 Apple 芯片环境编译。运行 `cargo test --locked --release`、`node --test plugin.test.mjs` 和 `python3 tests/smoke.py <本机可执行文件>`。集成测试使用回环地址与临时目录。有 Node 22 和 Python 3 时，还可运行 `cargo test --release --locked offline_pair -- --ignored`，以及 `npm --prefix cloud test` 和 `python3 -m unittest discover -s deploy`。使用 `python3 tools/package.py <Mac二进制> <Windows二进制>` 生成四个私聊插件包和一个电脑端包。程序不依赖另外安装的 Node 或 Python 运行时，DSH 插件脚本由宿主执行。

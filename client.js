@@ -12,11 +12,9 @@ window.__ModuleLoader__.load({
     const button = { background: 'none', color: 'inherit', font: 'inherit', border: 0, padding: 0, cursor: 'pointer' }
     function Icon({ size = 18 }) {
       return h('svg', {
-        width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
-        stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round',
+        width: size, height: size, viewBox: '98 129 1050 1050', fill: 'currentColor',
         'aria-hidden': true
-      }, h('path', { d: 'M8 3.5h8a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5h-5.5L4 22l.7-3.8A5 5 0 0 1 3 14.5v-6a5 5 0 0 1 5-5Z' }),
-      h('circle', { cx: 9.2, cy: 11.5, r: .7 }), h('circle', { cx: 14.8, cy: 11.5, r: .7 }))
+      }, h('path', { fillRule: 'evenodd', d: 'M412 758C297 760 217 689 252 568C294 395 459 238 659 238C851 238 1001 395 1035 566Q1059 671 983 724C983 759 1025 806 991 821C964 834 906 795 865 771Q841 758 814 758H785C768 908 682 1042 561 1045Q505 1043 468 1067C418 1095 377 1030 444 996Q476 979 529 979C630 979 690 874 697 758H649C632 850 556 965 445 965C378 961 353 976 312 1007C265 1049 209 983 274 937Q323 893 424 894C493 895 543 821 560 758H502C483 823 438 878 351 873C309 869 290 874 259 896C215 927 172 873 224 833C259 802 301 799 342 803Q388 809 412 758ZM753 540C755 453 677 443 674 537C670 623 749 634 753 540ZM912 523C915 432 843 434 837 521C833 611 906 619 912 523Z' }))
     }
     function Panel() {
       const [status, setStatus] = React.useState('starting')

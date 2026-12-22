@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-dchat-lite",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "DeepChat adds one-to-one P2P chat to the DeepSeek Harness sidebar, with an encrypted local outbox and an optional self-hosted mailbox.",
   "author": "Brickkkkkk",
   "homepage": "https://github.com/Brickkkkkk/DeepChat#readme",
@@ -33,6 +33,8 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
+    "mobile/dsh-wallet.mjs",
+    "mobile/wallet-link.mjs",
     "bin/dchat-lite",
     "bin/dchat-lite.exe",
     "README.md",

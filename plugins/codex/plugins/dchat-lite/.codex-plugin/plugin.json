@@ -1,6 +1,6 @@
 {
   "name": "dchat-lite",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "打开 DeepChat 双人私聊。另有可选的手机简报模式。",
   "author": {"name": "DeepChat"},
   "skills": "./skills/",
@@ -12,7 +12,7 @@
     "longDescription": "双方用设备码配对后即可私聊。待发消息加密保存在本机，双方连接后自动发送。插件工具不提供读写私信功能。手机任务可选简报模式，精简操作说明和结果。",
     "category": "Productivity",
     "defaultPrompt": ["打开 DeepChat 私聊", "用手机简报模式处理下一项任务"],
-    "brandColor": "#125954",
+    "brandColor": "#365BFA",
     "composerIcon": "./assets/mark.svg",
     "logo": "./assets/mark.svg"
   }

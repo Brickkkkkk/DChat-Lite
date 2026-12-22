@@ -1,6 +1,11 @@
 /target/
 /release/*.zip
 /release/*.tgz
+/release/*.apk
+/android/build/
+*.jks
+*.keystore
+.deepchat-mobile/
 .DS_Store
 *.log
 .env

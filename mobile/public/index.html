@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111827" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>DeepChat</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="icon" href="/logo.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="strike" d="M3 3L21 21"/></symbol>
+    <symbol id="sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-1.2 5.25M20 5v6h-6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m2.5 8 9.5-5 9.5 5-9.5 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="orbit" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="11" ry="5" transform="rotate(-35 12 12)"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="computer" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4 0v-4"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="m5 11 7-7 7 7M12 4v16"/></symbol>
+  </svg>
+
+  <main id="phone">
+    <header id="brand">
+      <img src="/logo.png" width="40" height="40" alt="">
+      <h1>DeepChat</h1>
+      <button id="refresh" class="icon" aria-label="刷新连接和余额" hidden>
+        <svg aria-hidden="true"><use href="#sync"/></svg>
+      </button>
+      <button id="add" class="icon" aria-label="添加电脑" hidden>
+        <svg aria-hidden="true"><use href="#plus"/></svg>
+      </button>
+    </header>
+    <div id="loading" role="status">正在打开联系人…</div>
+    <noscript>请启用 JavaScript 后再打开 DeepChat。</noscript>
+    <section id="home" hidden>
+      <nav aria-label="首页">
+        <button id="contacts" aria-pressed="true">联系人</button>
+        <button id="accounts" aria-pressed="false">账户余额</button>
+        <button id="devices" aria-pressed="false">电脑</button>
+        <button id="mask" class="icon" aria-label="隐藏余额">
+          <svg aria-hidden="true"><use href="#eye"/></svg>
+        </button>
+      </nav>
+      <div class="scroll">
+        <div id="summary"></div>
+        <div id="list"></div>
+        <div id="hint" class="fine"></div>
+      </div>
+    </section>
+
+    <section id="pairing" class="scroll" hidden>
+      <div class="intro">
+        <div class="art" aria-hidden="true"><svg><use href="#computer"/></svg></div>
+        <h2 id="pairTitle">连接你的第一台电脑</h2>
+        <p id="firstPair">在电脑的 DeepChat 目录运行 <code>node mobile/start.mjs</code>。在手机上打开电脑提供的私有 HTTPS 地址。如需添加到主屏幕，请从主屏幕打开后再配对。</p>
+        <p id="nextPair" hidden>在新电脑上授权当前手机入口，启动时加上 <code id="phoneOrigin"></code>。在本页填入新电脑的地址和配对码。</p>
+        <p id="appPair" hidden>稍后也可以配对。等手机和电脑接入同一私网，在电脑上启动 DeepChat，把电脑显示的 HTTPS 地址和一次性配对码填在这里。</p>
+      </div>
+      <form id="pairForm" autocomplete="off" method="post">
+        <label for="url">电脑地址</label>
+        <input type="url" id="url" required placeholder="https://…" autocorrect="off" autocapitalize="none" spellcheck="false" maxlength="512">
+        <label for="code">8 位配对码</label>
+        <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" autocorrect="off" autocapitalize="none" spellcheck="false" required maxlength="8" pattern="[0-9]{8}" placeholder="00000000">
+        <p class="fine">配对码已过期？在电脑终端输入 <code>p</code> 并回车，获取新码。</p>
+        <p class="error" id="pairError" role="alert" hidden></p>
+        <button class="solid" id="pairSubmit" type="submit">配对电脑</button>
+        <button type="button" id="pairBack" class="link" hidden>返回</button>
+      </form>
+      <p class="fine">请核对电脑地址。配对后，这台手机可以向该电脑的 Agent 发消息、查看回复和余额。好友私聊使用独立配对。</p>
+    </section>
+
+    <section id="chat" hidden>
+      <header>
+        <button class="icon" id="back" aria-label="返回联系人"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        <div class="title"><h2 id="who"></h2><small id="where"></small></div>
+        <button id="reset" class="link">新会话</button>
+      </header>
+      <button id="quota" aria-label="查看账户余额"></button>
+      <div id="feed" class="scroll" role="log" aria-label="最近的消息"></div>
+      <p class="error" id="chatError" role="alert" hidden></p>
+      <form id="composer" autocomplete="off" method="post">
+        <label class="sr" for="draft">给 Agent 发消息</label>
+        <textarea id="draft" rows="1" maxlength="2000" placeholder="发消息…" autocorrect="off" autocapitalize="none" spellcheck="false" enterkeyhint="send"></textarea>
+        <button type="submit" class="solid" id="send" aria-label="发送" disabled>
+          <svg aria-hidden="true"><use href="#up"/></svg>
+        </button>
+        <button type="button" class="link" id="cancel" hidden>停止</button>
+      </form>
+    </section>
+    <div role="status" id="toast" hidden></div>
+  </main>
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2 id="question"></h2>
+      <p id="warning"></p>
+      <div><button value="no" autofocus>取消</button><button class="danger" value="yes" id="yes">确认</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
