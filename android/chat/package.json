@@ -1,0 +1,1 @@
+{"name":"deepchat-android-friends","private":true,"version":"0.6.0","type":"module","dependencies":{"@noble/ciphers":"1.3.0","@noble/curves":"1.9.7","@noble/hashes":"1.8.0","esbuild":"0.25.12"}}

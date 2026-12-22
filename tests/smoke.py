@@ -59,18 +59,31 @@ with tempfile.TemporaryDirectory() as work:
         assert http("/api/cloud/join", dict(h, Origin="https://example.invalid"), "{}")[0]==403
         directory = data["directory"]
         assert directory["me"] is None and directory["active"] is None
-        assert not any(directory[k] for k in ("friends","incoming","outgoing","busy","synced"))
+        assert not any(directory[k] for k in ("friends","incoming","outgoing","devices","busy","synced",
+                                             "revoked","emailPending","emailSession","emailUrl"))
+        start = json.dumps({"url":"http://127.0.0.1:17643","email":"demo@example.test"})
+        login = json.dumps({"session":"00000000-0000-4000-8000-000000000000", "name":"",
+                            "link":"https://demo.firebaseapp.com/__/auth/action?mode=signIn&oobCode=example"})
+        assert http("/api/contacts/email_start",dict(h,Origin="https://example.invalid"),start)[0]==403
+        assert http("/api/contacts/email_login",dict(h,Origin="https://example.invalid"),login)[0]==403
         registration = json.dumps({"name":"测试", "invite":"invalid"})
         assert http("/api/contacts/register",dict(h, Origin="https://example.invalid"),registration)[0]==403
         assert http("/api/contacts/register",{"Content-Type":"application/json"},registration)[0]==403
         for action, payload in (
             ("register",registration), ("register", '{"name":" "}'),
+            ("email_start",start), ("email_start",json.dumps({"url":"https://a.run.app/evil","email":"demo@example.test"})),
+            ("email_start",json.dumps({"url":"https://foo.run.app","email":"invalid"})),
+            ("email_login",login), ("email_login",json.dumps(dict(json.loads(login),url="https://x.run.app"))),
+            ("cancel_login",'{"session":"unknown"}'), ("revoke",json.dumps({"peer":data["me"]})),
             ("profile", json.dumps({"name":"a"*21})), ("profile",'{"name":"hi","admin":true}'),
             ("request",'{"code":"not-a-code"}'), ("request",'{"code":"1234567890abcdef"}'),
             ("open", '{}'), ("accept", '{}'), ("refresh",'{}'), ("unknown",'{}')
         ):
             assert http("/api/contacts/"+action,h,payload)[0]==400, action
-        assert json.loads(http("/api/state",h)[1])["directory"]["me"] is None
+        assert http("/api/contacts/cancel_login",h,'{}')[0]==200
+        state=http("/api/state",h)[1]
+        assert b"demo@example.test" not in state and b"oobCode" not in state
+        assert json.loads(state)["directory"]["me"] is None
         assert not (Path(work)/'.dchat-lite/mailbox').exists()
         assert http("/api/clear",h,"{}")[0]==200
         assert http("/api/stop",h,"{}")[0]==403

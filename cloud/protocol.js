@@ -37,7 +37,7 @@ export function inviteKey(value) {
   return Buffer.from(value, 'hex')
 }
 
-function invitation(value, key, now) {
+export function invitation(value, key, now) {
   const parts = typeof value === 'string' && /^(\d{10})\.([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(value)
   check(parts, 403, 'invalid_invite')
   const [, exp, id, mac] = parts
@@ -84,6 +84,25 @@ export function validate(action, request, key, now) {
       return { box, keySig, invitation: invitation(body.invite, key, now),
         name: register ? displayName(body.name) : undefined }
     }
+    case 'email_start':
+      fields(body, Object.hasOwn(body ?? {}, 'invite') ? ['email', 'invite'] : ['email'])
+      check(typeof body.email === 'string' && body.email.length <= 254, 400, 'email_invalid')
+      if (Object.hasOwn(body, 'invite')) check(typeof body.invite === 'string' && body.invite.length <= 128)
+      return body
+    case 'email_login': {
+      const named = Object.hasOwn(body ?? {}, 'name')
+      const required = ['email', 'challenge', 'link', 'box', 'keySig']
+      fields(body, named ? [...required, 'name'] : required)
+      check(typeof body.email === 'string' && body.email.length <= 254, 400, 'email_invalid')
+      check(matches(body.challenge, nonce) && typeof body.link === 'string' && body.link.length <= 4096)
+      check(matches(body.box, hex32) && !/^0+$/.test(body.box) && matches(body.keySig, signature))
+      check(verifies(['dchat-lite-box-v1', device, body.box].join('\n'), body.keySig), 401, 'invalid_signature')
+      if (named) body.name = displayName(body.name)
+      return body
+    }
+    case 'revoke':
+      fields(body, ['peer'])
+      break
     case 'profile':
       fields(body, ['name'])
       return { name: displayName(body.name) }

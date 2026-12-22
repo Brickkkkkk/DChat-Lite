@@ -1,17 +1,9 @@
-# DeepChat v0.5.0
+# DeepChat v0.6.0
 
-在 Codex、WorkBuddy 和 DSH 的私聊页点「好友」，可以注册、申请好友和切换会话。只想和一个人聊天时，仍可直接交换设备码，无需注册。
+安卓点「好友」就能用邮箱登录私有信箱、添加好友和收发加密文字，无需配对电脑。APK 沿用原签名证书。联系自己的 Agent 仍需独立配对。
 
-## 邀请两个人
+同一邮箱可登录多台设备，共享昵称和好友。消息只投给选中的设备，密钥与聊天记录留在本机。两台电脑仍可免注册 P2P 配对。
 
-1. 管理员将私有信箱更新至本版，私下给两台电脑各发一份邀请。邀请十分钟内有效，只能用一次。
-2. 每人在自己的电脑上输入昵称和邀请。已经加入旧信箱的设备先收完原有留言，再设置昵称。开通后无法再收取旧关系的留言。
-3. 私下交换 16 位好友码。一方发起申请，另一方核对设备身份后同意。双方从列表里打开对方，就能收发文字。
+**已有 v0.5 好友**　先升级信箱和原电脑，在原电脑绑定邮箱后再登录手机。请保留身份目录，勿先退出旧账号。
 
-一个信箱最多登记 20 台设备，每滚动 24 小时最多新增 5 台。每台设备同期最多发起 8 次好友申请，查无此人也计入。拒绝或删除后有 24 小时冷却期。服务端会保存昵称、设备标识和好友关系。
-
-## 安装与兼容性
-
-- [安装及升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.5.0/INSTALL.md) · [使用和隐私](https://github.com/Brickkkkkk/DeepChat/blob/v0.5.0/USAGE.md) · [自建信箱](https://github.com/Brickkkkkk/DeepChat/blob/v0.5.0/DEPLOY.md)
-- 先关闭旧版服务，保留原身份目录。私聊只连接当前选中的好友，切换后其他会话的离线留言等待你下次打开时领取。
-- 桌面试用包未做发行签名或公证。安卓的 [Agent 联系人和余额](https://github.com/Brickkkkkk/DeepChat/blob/v0.4.0/mobile/README.md) 继续使用 v0.4.0。加好友不会授予任何电脑远控权限。
+[下载安装包](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.6.0) · [安装与升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/INSTALL.md) · [登录与使用](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/USAGE.md) · [自建信箱](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/DEPLOY.md)

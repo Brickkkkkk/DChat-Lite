@@ -192,6 +192,7 @@ impl Chat {
         loop {
             let wire = {
                 let mut r = self.room.lock().unwrap();
+                self.check_lease(&mut r);
                 ensure!(r.matches_connection(c), "连接已变更");
                 let wire = r.snapshot.pending.front().map(|p| Wire {
                     id: p.id.clone(),

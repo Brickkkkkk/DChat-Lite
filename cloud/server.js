@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import { emailAuth } from './email.js'
 import { createMailbox } from './mailbox.js'
 import { mailboxServer } from './http.js'
 import { firestoreStore } from './firestore.js'
@@ -9,7 +10,7 @@ async function start() {
   // IAM grants can take time to propagate during the first deployment.
   for (let attempt = 0; ; attempt++) {
     try {
-      dispatch = await createMailbox(store, process.env.DCHAT_INVITE_KEY)
+      dispatch = await createMailbox(store, process.env.DCHAT_INVITE_KEY, Date.now, emailAuth(store, process.env))
       break
     } catch (error) {
       if (attempt === 5) throw error

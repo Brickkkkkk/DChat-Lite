@@ -1,15 +1,21 @@
-//! Invitation-only profiles are attached to an existing device identity. Only
-//! the selected conversation is opened; the cloud directory lives in RAM.
+//! Each friendship has one profile and zero or more addressable devices.
+//! Authorizations and email challenges stay in memory.
+mod login;
 use super::*;
 use crate::mailbox::{invitation, Mailbox};
 use std::{collections::HashSet, time::Instant};
 
 const SYNC_AFTER: Duration = Duration::from_secs(90);
+const LEASE: Duration = Duration::from_secs(180);
+const MAX_DEVICES: usize = 5;
 
 #[derive(Default)]
 pub(super) struct Directory {
     pub(super) active: Option<PublicKey>,
     next_sync: Option<Instant>,
+    authorized_until: Option<Instant>,
+    pending: Option<login::Pending>,
+    revoked: bool,
     busy: bool,
     data: Option<List>,
     error: String,
@@ -26,10 +32,13 @@ struct Contact {
     peer: String,
     name: String,
     id: String,
+    devices: Vec<String>,
 }
 #[derive(Deserialize, Serialize, Default)]
 struct List {
     me: Option<Profile>,
+    #[serde(default)]
+    devices: Vec<String>,
     friends: Vec<Contact>,
     incoming: Vec<Contact>,
     outgoing: Vec<Contact>,
@@ -61,9 +70,23 @@ fn peer_key(raw: &str) -> Result<PublicKey> {
 }
 
 impl List {
-    fn read(value: Value, own: &PublicKey) -> Result<Self> {
+    fn read(mut value: Value, own: &PublicKey) -> Result<Self> {
         const BAD: &str = "好友列表无效，请核对信箱版本";
         ensure!(value.get("me").is_some(), BAD);
+        // v0.5 emitted only a peer. An explicitly empty devices array
+        // means an account with no usable device, never a legacy fallback.
+        for field in ["friends", "incoming", "outgoing"] {
+            for row in value
+                .get_mut(field)
+                .and_then(Value::as_array_mut)
+                .context(BAD)?
+            {
+                if row.get("devices").is_none() {
+                    let peer = row.get("peer").context(BAD)?.clone();
+                    row["devices"] = json!([peer]);
+                }
+            }
+        }
         let list: Self = serde_json::from_value(value).context(BAD)?;
         if let Some(me) = &list.me {
             ensure!(
@@ -72,9 +95,18 @@ impl List {
             );
         }
         let count = list.friends.len() + list.incoming.len() + list.outgoing.len();
-        ensure!(count < 20 && (count == 0 || list.me.is_some()), BAD);
+        // At most 20 email accounts plus up to 20 legacy device profiles.
+        ensure!(count < 40 && (count == 0 || list.me.is_some()), BAD);
         let mut seen = HashSet::new();
-        seen.insert(*own);
+        if list.devices.is_empty() {
+            seen.insert(*own);
+        } else {
+            ensure!(list.me.is_some() && list.devices.len() <= MAX_DEVICES, BAD);
+            for pk in &list.devices {
+                ensure!(seen.insert(peer_key(pk)?), BAD);
+            }
+            ensure!(seen.contains(own), BAD);
+        }
         let mut ids = HashSet::new();
         for other in list
             .friends
@@ -88,16 +120,24 @@ impl List {
                     && id.to_string() == other.id
                     && ids.insert(id)
                     && name_ok(&other.name)
-                    && seen.insert(peer_key(&other.peer)?),
+                    && other.devices.len() <= MAX_DEVICES,
                 BAD
             );
+            if other.devices.is_empty() {
+                ensure!(seen.insert(peer_key(&other.peer)?), BAD);
+            } else {
+                ensure!(other.devices.contains(&other.peer), BAD);
+                for pk in &other.devices {
+                    ensure!(seen.insert(peer_key(pk)?), BAD);
+                }
+            }
         }
         Ok(list)
     }
-    fn has(&self, peer: &str, id: &str) -> bool {
+    fn has_device(&self, peer: &str, id: &str) -> bool {
         self.friends
             .iter()
-            .any(|item| item.peer == peer && item.id == id)
+            .any(|item| item.id == id && item.devices.iter().any(|pk| pk == peer))
     }
 }
 
@@ -110,7 +150,7 @@ impl Directory {
             .as_ref()?
             .friends
             .iter()
-            .find(|f| f.peer == peer)
+            .find(|f| f.devices.contains(&peer))
             .map(|f| f.id.as_str())
     }
 
@@ -120,6 +160,7 @@ impl Directory {
         let peer = code(peer);
         friends.retain(|f| f.peer != peer);
         friends.push(Contact {
+            devices: vec![peer.clone()],
             peer,
             id: id.to_string(),
             name: "朋友".into(),
@@ -133,12 +174,23 @@ impl Directory {
         view["synced"] = json!(self.data.is_some());
         view["busy"] = json!(self.busy);
         view["error"] = json!(self.error);
+        view["emailPending"] = json!(self.pending.is_some());
+        view["revoked"] = json!(self.revoked);
+        view["emailUrl"] = json!(self.pending.as_ref().map(|p| &p.mailbox.url));
+        view["emailSession"] = json!(self.pending.as_ref().map(|p| &p.session));
         view
     }
 
     pub(super) fn allows_mail(&self, peer: &PublicKey) -> bool {
+        if self.revoked
+            || self
+                .authorized_until
+                .is_some_and(|expiry| expiry <= Instant::now())
+        {
+            return false;
+        }
         let Some(list) = &self.data else { return true };
-        list.me.is_none() || list.friends.iter().any(|f| f.peer == code(peer))
+        list.me.is_none() || self.queue_id(peer).is_some()
     }
 }
 
@@ -158,6 +210,12 @@ struct Selection {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Revoke {
+    peer: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Rename {
     name: String,
 }
@@ -169,6 +227,60 @@ struct Add {
 }
 
 impl Chat {
+    // Stop unattended direct sessions if the roster can no longer be checked.
+    // A successful refresh permits manual reselection, not auto-reconnect.
+    pub(super) fn check_lease(&self, r: &mut Room) {
+        if r.directory.expire_login() {
+            r.revision += 1;
+        }
+        if r.directory.active.is_some()
+            && r.directory
+                .authorized_until
+                .is_some_and(|expiry| expiry <= Instant::now())
+        {
+            let base = r.base;
+            if self.switch_locked(r, base).is_err() {
+                let _ = self.switch_locked(r, None);
+            }
+            r.directory.active = None;
+            r.directory.error = "设备授权已过期，请联网刷新后重新选择好友".into();
+            r.revision += 1;
+        }
+    }
+
+    // Requests for a revoked login can complete after local logout or after
+    // logging in again. Only the original mailbox instance may be detached.
+    pub(super) fn checked<T>(&self, mailbox: &Mailbox, result: Result<T>) -> Result<T> {
+        if let Err(e) = &result {
+            if e.is::<crate::mailbox::NotEnrolled>() || e.is::<crate::mailbox::Denied>() {
+                let mut r = self.room.lock().unwrap();
+                if mailbox.matches(r.cloud.mailbox.as_ref()) {
+                    let base = r.base;
+                    if self.switch_locked(&mut r, base).is_err() {
+                        self.switch_locked(&mut r, None)?;
+                    }
+                    r.parked.clear();
+                    r.directory = Directory {
+                        busy: r.directory.busy,
+                        revoked: true,
+                        pending: r.directory.pending.take(),
+                        next_sync: Some(Instant::now() + SYNC_AFTER),
+                        error: e.to_string(),
+                        ..Default::default()
+                    };
+                    r.cloud.contact_changed();
+                    // Keep the pinned origin and sealed queues for a later
+                    // verified login. Discard results of in-flight requests.
+                    if let Some(current) = r.cloud.mailbox.as_mut() {
+                        current.invalidate();
+                    }
+                    r.revision += 1;
+                }
+            }
+        }
+        result
+    }
+
     pub(super) fn before_leave(&self, r: &mut Room) -> Result<()> {
         ensure!(!r.directory.busy, "请等待好友操作完成");
         if r.directory.active.is_some() {
@@ -198,6 +310,7 @@ impl Chat {
                 "已有信箱，请在原账户设置昵称"
             );
             ensure!(!r.cloud.busy && !r.directory.busy, "请等待当前操作完成");
+            ensure!(r.directory.pending.is_none(), "请先取消邮箱登录");
             r.cloud.busy = true;
             r.directory.busy = true;
             r.revision += 1;
@@ -233,29 +346,32 @@ impl Chat {
         r.revision += 1;
     }
 
-    fn update_list(&self, r: &mut Room, list: List, removed: Option<PublicKey>) -> Result<()> {
+    fn update_list(&self, r: &mut Room, list: List, removed: Option<&Selection>) -> Result<()> {
         // A stale response never opens a conversation by itself. Only an
         // explicit local removal may erase an independent P2P pairing.
+        if let Some(removed) = removed {
+            ensure!(
+                !list.friends.iter().any(|f| f.id == removed.id),
+                "未确认好友已删除，请刷新"
+            );
+        }
         let mut lost = Vec::new();
         if let Some(prev) = r.directory.data.as_ref() {
             for f in &prev.friends {
-                if !list.has(&f.peer, &f.id) {
-                    lost.push(peer_key(&f.peer)?);
+                let explicit = removed.is_some_and(|item| f.id == item.id);
+                for device in &f.devices {
+                    if !list.has_device(device, &f.id) {
+                        lost.push((peer_key(device)?, explicit));
+                    }
                 }
             }
         }
-        if let Some(pk) = removed {
-            ensure!(
-                !list.friends.iter().any(|f| f.peer == code(&pk)),
-                "未确认好友已删除，请刷新"
-            );
-            if !lost.contains(&pk) {
-                lost.push(pk);
-            }
-        }
-        for pk in lost {
-            if r.base != Some(pk) || removed == Some(pk) {
-                self.forget_locked(r, pk)?;
+        let mut cleanup = Ok(());
+        for (pk, explicit) in lost {
+            if r.base != Some(pk) || explicit {
+                if let Err(e) = self.forget_locked(r, pk) {
+                    cleanup = Err(e);
+                }
             }
             if r.directory.active == Some(pk) {
                 let base = r.base;
@@ -264,18 +380,33 @@ impl Chat {
             }
         }
         r.directory.data = Some(list);
-        Ok(())
+        r.directory.revoked = false;
+        r.directory.authorized_until = Some(Instant::now() + LEASE);
+        cleanup
     }
 
     pub async fn contacts(&self, action: &str, input: Value) -> Result<()> {
         const BAD: &str = "请核对好友操作参数";
+        if matches!(action, "email_start" | "email_login" | "cancel_login") {
+            return self.login_action(action, input).await;
+        }
         if action == "register" {
             return self
                 .register_account(serde_json::from_value(input).context(BAD)?)
                 .await;
         }
         let mut selected = None;
+        let mut revoke = None;
         let (route, body) = match action {
+            "revoke" => {
+                let target: Revoke = serde_json::from_value(input).context(BAD)?;
+                ensure!(
+                    peer_key(&target.peer)? != self.secret.public(),
+                    "请使用退出信箱来移除本机"
+                );
+                revoke = Some(target.peer.clone());
+                ("revoke", json!({"peer":target.peer}))
+            }
             "profile" => {
                 let rename: Rename = serde_json::from_value(input).context(BAD)?;
                 let name = rename.name.trim();
@@ -317,7 +448,16 @@ impl Chat {
                 r.revision += 1;
                 return Ok(());
             }
-            let mailbox = r.cloud.mailbox.clone().context("请先使用邀请码注册")?;
+            let mailbox = r.cloud.mailbox.clone().context("请先登录信箱")?;
+            if let Some(peer) = &revoke {
+                ensure!(
+                    r.directory
+                        .data
+                        .as_ref()
+                        .is_some_and(|list| list.devices.contains(peer)),
+                    "设备列表已变更，请刷新"
+                );
+            }
             if let Some((_, ref arg)) = selected {
                 let list = r.directory.data.as_ref().context("请先刷新好友列表")?;
                 let collection = match action {
@@ -326,9 +466,13 @@ impl Chat {
                     _ => &list.friends,
                 };
                 ensure!(
-                    collection
-                        .iter()
-                        .any(|f| f.peer == arg.peer && f.id == arg.id),
+                    if action == "open" {
+                        list.has_device(&arg.peer, &arg.id)
+                    } else {
+                        collection
+                            .iter()
+                            .any(|f| f.peer == arg.peer && f.id == arg.id)
+                    },
                     "好友关系或申请已变更，请刷新"
                 );
             }
@@ -338,21 +482,32 @@ impl Chat {
             mailbox
         };
         let result = async {
-            let response = mailbox.request(&self.secret, route, body).await?;
+            let response =
+                self.checked(&mailbox, mailbox.request(&self.secret, route, body).await)?;
             let list = List::read(response, &self.secret.public())?;
             let mut r = self.room.lock().unwrap();
+            ensure!(
+                mailbox.matches(r.cloud.mailbox.as_ref()),
+                "信箱已变更，请重新登录"
+            );
+            if let Some(peer) = &revoke {
+                ensure!(
+                    !list.devices.is_empty() && !list.devices.contains(peer),
+                    "未确认设备已移除，请刷新"
+                );
+            }
             let removed = selected
                 .as_ref()
                 .filter(|_| action == "remove")
-                .map(|(pk, _)| *pk);
+                .map(|(_, arg)| arg);
             self.update_list(&mut r, list, removed)?;
             if let Some((pk, arg)) = selected.filter(|_| action == "open") {
                 ensure!(
                     r.directory
                         .data
                         .as_ref()
-                        .is_some_and(|l| l.has(&arg.peer, &arg.id)),
-                    "你们已不是好友"
+                        .is_some_and(|l| l.has_device(&arg.peer, &arg.id)),
+                    "好友关系或设备已变更，请刷新"
                 );
                 self.switch_locked(&mut r, Some(pk))?;
                 r.directory.active = Some(pk);
@@ -367,6 +522,7 @@ impl Chat {
     pub fn check_directory(self: &Shared) {
         {
             let mut r = self.room.lock().unwrap();
+            self.check_lease(&mut r);
             if r.cloud.mailbox.is_none()
                 || r.directory.busy
                 || r.directory.next_sync.is_some_and(|t| t > Instant::now())
@@ -385,6 +541,90 @@ impl Chat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_dormant_and_multi_device_friends_are_distinct() -> Result<()> {
+        let own = SecretKey::generate().public();
+        let first = code(&SecretKey::generate().public());
+        let second = code(&SecretKey::generate().public());
+        let id = Uuid::new_v4().to_string();
+        let mut body = json!({
+            "me":{"peer":code(&own),"name":"自己","code":"12345678abcdef90"},
+            "friends":[{"id":id,"peer":first,"name":"朋友"}],
+            "incoming":[],"outgoing":[]
+        });
+        let legacy = List::read(body.clone(), &own)?;
+        assert!(legacy.has_device(&first, &id));
+        body["friends"][0]["devices"] = json!([]);
+        assert!(!List::read(body.clone(), &own)?.has_device(&first, &id));
+        body["friends"][0]["devices"] = json!([first, second]);
+        let list = List::read(body.clone(), &own)?;
+        assert!(list.has_device(&first, &id) && list.has_device(&second, &id));
+        body["devices"] = json!([second]);
+        assert!(List::read(body.clone(), &own).is_err());
+        body["devices"] = json!([code(&own)]);
+        for bad in [
+            json!(null),
+            json!([first, first]),
+            json!([second]),
+            json!([first, code(&own)]),
+        ] {
+            body["friends"][0]["devices"] = bad;
+            assert!(List::read(body.clone(), &own).is_err());
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stale_authorization_falls_back_without_erasing_queues_or_reopening_a_device(
+    ) -> Result<()> {
+        let a = crate::chat::tests::fresh();
+        let base = SecretKey::generate().public();
+        let friend = SecretKey::generate().public();
+        let id = Uuid::new_v4();
+        a.pair(&code(&base))?;
+        a.send(&code(&base), "manual".into()).await?;
+        {
+            let mut r = a.room.lock().unwrap();
+            r.directory.set_queue_contact(&friend, id);
+            a.switch_locked(&mut r, Some(friend))?;
+            r.directory.active = Some(friend);
+        }
+        a.send(&code(&friend), "pending".into()).await?;
+        let old_revision = a.view()["revision"].as_str().unwrap().to_string();
+        a.room.lock().unwrap().directory.authorized_until = Some(Instant::now());
+        let expired = a
+            .delta(Some(&old_revision))
+            .expect("lease expiry must change panel revision");
+        assert_eq!(expired["peer"], code(&base));
+        assert_eq!(expired["messages"][0]["text"], "manual");
+        assert!(expired["directory"]["active"].is_null());
+        assert!(a.send(&code(&friend), "stale".into()).await.is_err());
+        {
+            let mut r = a.room.lock().unwrap();
+            let fresh = r.directory.data.take().unwrap();
+            a.update_list(&mut r, fresh, None)?;
+            assert_eq!(r.peer, Some(base));
+            a.switch_locked(&mut r, Some(friend))?;
+            r.directory.active = Some(friend);
+        }
+        assert_eq!(a.view()["messages"][0]["text"], "pending");
+        let old = Mailbox::new("https://sample.run.app".into())?;
+        let current = Mailbox::new(old.url.clone())?;
+        a.room.lock().unwrap().cloud.mailbox = Some(current.clone());
+        assert!(a
+            .checked::<()>(&old, Err(crate::mailbox::NotEnrolled.into()))
+            .is_err());
+        assert_eq!(a.view()["peer"], code(&friend));
+        assert!(a
+            .checked::<()>(&current, Err(crate::mailbox::NotEnrolled.into()))
+            .is_err());
+        assert_eq!(a.view()["peer"], code(&base));
+        assert_eq!(a.view()["directory"]["revoked"], true);
+        fs::remove_dir_all(&a.dir)?;
+        Ok(())
+    }
+
     #[test]
     fn validates_summaries_and_sanitizes_responses() -> Result<()> {
         let pk = SecretKey::generate().public();

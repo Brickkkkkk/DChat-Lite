@@ -13,7 +13,8 @@ let covered = false, revision = 0, pollTimer, toastTimer, pending;
 let lastVersion = '';
 let transcript = [], lastDay = '';
 let directory = { me: null, friends: [], incoming: [], outgoing: [] };
-let editing = false, removal = null, contactTicket = '', listVersion = '';
+let contactPage = '', target = null, listVersion = '', deviceVersion = '';
+let viaTicket = false, contactTicket = '', loginLink = '';
 let contactMessage = '', contactIssue = '';
 
 function say(node, value) {
@@ -56,7 +57,9 @@ function controls() {
   el('options').disabled = busy;
   el('friends').disabled = el('getStarted').disabled = !ready || busy;
   el('leave').disabled = !ready || busy || checking || directory.busy;
-  el('invite').disabled = el('checkMail').disabled = !ready || busy || checking;
+  el('invite').disabled = !ready || busy || checking || directory.emailPending;
+  el('checkMail').disabled = !ready || busy || checking;
+  el('mailboxLogin').disabled = !ready || busy;
   if (contacts.open) contactControls();
   draft.placeholder = online ? '写消息…' : usesMailbox() ? '写离线留言…' : '写消息，连接后自动发送…';
 }
@@ -145,8 +148,19 @@ function updateOutbox(count, problem) {
   note.hidden = !count && !problem;
   note.classList.toggle('issue', Boolean(problem));
 }
+// A legacy contact has one device. An explicitly empty device list means
+// that none of the account's devices are available for a conversation.
+function devicesOf(person) {
+  return person.devices ?? [person.peer];
+}
+function emailAccount() {
+  return Boolean(directory.devices?.includes(me));
+}
+function chatFriend() {
+  return directory.friends.find(person => devicesOf(person).includes(peer));
+}
 function usesMailbox() {
-  return Boolean(mailboxUrl && (!directory.me || directory.friends.some(person => person.peer === peer)));
+  return Boolean(mailboxUrl && !directory.revoked && (!directory.me || chatFriend()));
 }
 function updateMailbox(cloud) {
   const url = cloud?.url || '';
@@ -159,6 +173,7 @@ function updateMailbox(cloud) {
   el('checkMail').hidden = !peer || !usesMailbox();
   say(el('mailboxHost'), url.replace(/^https:\/\//, ''));
   say(el('mailboxMode'), url ? '已加入' : '未启用');
+  say(el('leave'), emailAccount() || directory.revoked ? '退出本机' : '退出信箱');
   const status = checking ? '正在连接信箱…' : cloud?.status || '';
   say(el('mailboxStatus'), status);
   el('mailboxStatus').hidden = !status || status === el('mailboxError').textContent;
@@ -169,6 +184,12 @@ function refresh(data) {
   const next = data.directory || { me: null, friends: [], incoming: [], outgoing: [] };
   const changed = me !== data.me || peer !== (data.peer || '') || directory.active !== next.active;
   if (me && (me !== data.me || (!busy && mailboxUrl !== (data.cloud?.url || '')))) closeContacts();
+  if (contacts.open && directory.emailSession !== next.emailSession) {
+    clearRegistration();
+    if (!busy && directory.emailPending) contactIssue = '验证请求已更改或过期，请重新核对。';
+  }
+  if (pending === 'cloud/leave' && (emailAccount() !== Boolean(next.devices?.includes(data.me)) ||
+      directory.revoked !== next.revoked || directory.synced !== next.synced)) confirmAction();
   directory = next;
   if (changed) {
     me = data.me;
@@ -191,7 +212,7 @@ function refresh(data) {
   say(el('mine'), me);
   say(el('myCode'), me);
   say(el('peerCode'), peer);
-  const selected = directory.active && directory.friends.find(person => person.peer === peer);
+  const selected = directory.active && chatFriend();
   say(el('title'), selected?.name || 'DeepChat');
   const label = peer ? (online ? '在线' : '未连接') + ' · ' +
     peer.slice(0, 4) + '…' + peer.slice(-4) : '双人私聊';
@@ -347,14 +368,14 @@ document.querySelectorAll('[data-copy]').forEach(button => {
   };
 });
 // Preview only. The local service validates the address independently before contacting it.
+const mailboxPattern = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app$/;
 function inviteHost(value) {
   const encoded = /^dchat-invite-v1\.([A-Za-z0-9_-]{1,1024})$/.exec(value)?.[1];
   if (!encoded) return '';
   try {
     const invite = JSON.parse(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')));
     const { url, token } = invite;
-    const origin = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app$/;
-    if (Object.keys(invite).length !== 2 || typeof url !== 'string' || url.length > 260 || !origin.test(url)) return '';
+    if (Object.keys(invite).length !== 2 || typeof url !== 'string' || url.length > 260 || !mailboxPattern.test(url)) return '';
     if (typeof token !== 'string' || !/^\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/i.test(token)) return '';
     return new URL(url).host;
   } catch { return ''; }
@@ -368,17 +389,37 @@ function clearTicket() {
   el('ticket').hidden = false;
   el('ticketPreview').hidden = true;
 }
+function clearLink() {
+  loginLink = el('loginLink').value = '';
+  el('loginLink').hidden = false;
+  el('linkPreview').hidden = true;
+}
+function clearRegistration() {
+  clearLink();
+  clearTicket();
+  viaTicket = false;
+  el('serviceUrl').value = el('email').value = el('loginName').value = el('nickname').value = '';
+  say(el('loginHost'), '');
+}
 function closeContacts() {
   contacts.close();
-  clearTicket();
-  el('nickname').value = el('codeEntry').value = '';
-  for (const id of ['myName', 'friendCode', 'removePeer', 'removeName', 'incoming', 'outgoing', 'connections']) {
+  clearRegistration();
+  el('codeEntry').value = '';
+  for (const id of ['myName', 'friendCode', 'removePeer', 'removeName', 'incoming', 'outgoing', 'connections',
+    'deviceList', 'deviceOwner', 'revokePeer', 'contactError', 'contactStatus']) {
     el(id).replaceChildren();
   }
-  listVersion = '';
+  listVersion = deviceVersion = '';
   contactMessage = contactIssue = '';
-  editing = false;
-  removal = null;
+  contactPage = '';
+  target = null;
+}
+function showContactPage(page = '', subject = null) {
+  clearRegistration();
+  contactPage = page;
+  target = subject;
+  updateContacts();
+  contactNotice();
 }
 function contactNotice(message = '', issue = '') {
   contactMessage = message;
@@ -392,11 +433,14 @@ function contactControls() {
   for (const button of contacts.querySelectorAll('button:not(#hideContacts)')) {
     button.disabled = locked;
   }
-  el('saveProfile').disabled = locked || (!mailboxUrl && checking);
-  el('nickname').disabled = el('ticket').disabled = el('codeEntry').disabled = busy;
+  el('saveProfile').disabled = locked || (checking && (!mailboxUrl || !el('emailFields').hidden));
+  el('finishLogin').disabled = locked || checking || !directory.emailSession || !directory.emailUrl;
+  el('serviceUrl').disabled = busy || el('emailFields').hidden || viaTicket;
+  el('email').disabled = busy || el('emailFields').hidden;
+  for (const id of ['nickname', 'ticket', 'codeEntry', 'loginName', 'loginLink']) el(id).disabled = busy;
   const issue = !ready ? '本机服务未连接，正在重试…' : contactIssue || directory.error;
   error('contactError', issue);
-  const fetching = directory.busy || (mailboxUrl && !directory.me && !directory.synced);
+  const fetching = directory.busy || contactView() === 'waiting';
   const status = busy ? '正在处理…' : fetching ? '正在同步好友…' : contactMessage;
   say(el('contactStatus'), status || '');
   el('contactStatus').hidden = !status || Boolean(issue);
@@ -420,24 +464,34 @@ function commitContact(action, person, message) {
   const { peer, id } = person;
   contactWrite(action, { peer, id }, message, () => {
     if (action === 'open') closeContacts();
-    if (action === 'remove') removal = null;
+    if (action === 'remove') showContactPage();
   });
+}
+function openDevice(person, device) {
+  const current = directory.friends.find(p => p.id === person.id);
+  if (!current || !devicesOf(current).includes(device)) return contactNotice('', '设备列表已更改，请刷新。');
+  if (directory.active === device) closeContacts();
+  else commitContact('open', { peer: device, id: person.id });
 }
 function drawPeople(listId, people) {
   const fragment = document.createDocumentFragment();
   for (const person of people) {
     const row = document.createElement('li');
     const friend = listId === 'connections';
-    const card = document.createElement(friend ? 'button' : 'div');
+    const devices = devicesOf(person);
+    const card = document.createElement(friend && devices.length ? 'button' : 'div');
     card.className = 'person';
     const identity = textNode('span', 'personText', '');
     const name = textNode('bdi', 'personName', person.name);
-    const fingerprint = person.peer.slice(0, 5) + '…' + person.peer.slice(-5);
-    identity.append(name, textNode('span', 'fingerprint', fingerprint));
+    const key = devices.length === 1 ? devices[0] : person.peer;
+    const fingerprint = key.slice(0, 5) + '…' + key.slice(-5);
+    const description = !devices.length ? '暂无登录设备' : friend && devices.length > 1
+      ? `${devices.length} 台设备 · 选择设备` : fingerprint;
+    identity.append(name, textNode('span', 'fingerprint', description));
     const avatar = textNode('span', 'avatar', Array.from(person.name)[0]);
     avatar.setAttribute('aria-hidden', 'true');
     card.append(avatar, identity);
-    card.title = person.name + ' · ' + person.peer;
+    card.title = person.name + ' · ' + key;
     row.append(card);
     const button = (action, label, callback) => {
       const control = textNode('button', 'contactAction ' + action, label);
@@ -447,15 +501,14 @@ function drawPeople(listId, people) {
       row.append(control);
     };
     if (friend) {
-      card.type = 'button';
-      const isCurrent = directory.active === person.peer;
-      card.setAttribute('aria-label', '与 ' + person.name + ' 聊天 · ' + fingerprint);
-      if (isCurrent) card.append(textNode('span', 'current', '当前'));
-      card.onclick = () => isCurrent ? closeContacts() : commitContact('open', person);
+      if (devices.length) {
+        card.type = 'button';
+        card.setAttribute('aria-label', '与 ' + person.name + ' 聊天 · ' + description);
+        if (devices.includes(directory.active)) card.append(textNode('span', 'current', '当前'));
+        card.onclick = () => devices.length === 1 ? openDevice(person, devices[0]) : showContactPage('select', person);
+      }
       button('remove', '删除', () => {
-        removal = person;
-        updateContacts();
-        contactNotice();
+        showContactPage('remove', person);
         el('keepFriend').focus();
       });
     } else if (listId === 'incoming') {
@@ -468,40 +521,127 @@ function drawPeople(listId, people) {
   }
   el(listId).replaceChildren(fragment);
 }
+function drawDevices(person) {
+  const devices = person ? devicesOf(person) : directory.devices;
+  const version = JSON.stringify([person?.id, devices, directory.active]);
+  say(el('deviceOwner'), person ? person.name : directory.me.name);
+  say(el('deviceHint'), person
+    ? '核对设备码后，选择接收消息的设备。消息按设备单独加密，切换时会清空草稿。'
+    : '在其他设备上用同一信箱和邮箱登录，即可同步昵称和好友。聊天记录仅留在各台设备上。');
+  if (version === deviceVersion) return;
+  deviceVersion = version;
+  const fragment = document.createDocumentFragment();
+  devices.forEach((device, index) => {
+    const row = document.createElement('li');
+    const identity = document.createElement('div');
+    identity.className = 'personText';
+    identity.append(textNode('strong', '', device === me ? '本机' : '设备 ' + (index + 1)),
+      textNode('span', 'fingerprint', device));
+    row.append(identity);
+    if (person || device !== me) {
+      const label = person ? (device === directory.active ? '当前' : '聊天') : '退出';
+      const button = textNode('button', 'contactAction ' + (person ? 'accept' : 'remove'), label);
+      button.type = 'button';
+      button.setAttribute('aria-label', label + ' · ' + device);
+      button.onclick = () => {
+        if (person) openDevice(person, device);
+        else {
+          showContactPage('revoke', device);
+          el('keepDevice').focus();
+        }
+      };
+      row.append(button);
+    }
+    fragment.append(row);
+  });
+  el('deviceList').replaceChildren(fragment);
+}
+function contactView() {
+  if (directory.emailPending) return 'login';
+  if ((contactPage === 'email' || directory.revoked) && !emailAccount()) return 'email';
+  if (mailboxUrl && !directory.me && !directory.synced) return 'waiting';
+  if (!directory.me) return mailboxUrl ? 'profile' : contactPage === 'invite' ? 'invite' : 'email';
+  if (contactPage === 'rename') return 'rename';
+  if (contactPage === 'remove' && target && validTarget(target)) return 'remove';
+  if (contactPage === 'select' && target) {
+    target = directory.friends.find(p => p.id === target.id);
+    if (target && devicesOf(target).length) return 'select';
+  }
+  if (emailAccount()) {
+    if (contactPage === 'devices') return 'devices';
+    if (contactPage === 'revoke' && target !== me && directory.devices.includes(target)) return 'revoke';
+  }
+  contactPage = '';
+  target = null;
+  return 'book';
+}
+function drawProfile(view) {
+  const email = view === 'email';
+  el('emailFields').hidden = el('emailAddress').hidden = !email;
+  el('nicknamePane').hidden = email;
+  el('newAccount').hidden = !(view === 'invite' || (email && viaTicket));
+  el('chooseInvite').hidden = !email || Boolean(mailboxUrl);
+  el('bindEmail').hidden = view !== 'profile';
+  el('cancelEdit').hidden = !(view === 'rename' || view === 'invite' || (email && mailboxUrl && !directory.revoked));
+  say(el('cancelEdit'), view === 'invite' ? '改用邮箱登录' : '返回');
+  say(el('saveProfile'), email ? '发送登录邮件' : view === 'rename' ? '保存昵称' :
+    mailboxUrl ? '生成好友码' : '注册并加入信箱');
+  if (email) {
+    el('serviceUrl').readOnly = Boolean(mailboxUrl);
+    el('serviceUrl').hidden = viaTicket;
+    say(el('useTicket'), viaTicket ? (mailboxUrl ? '不用邀请' : '手动填写') : '用邀请填入');
+    if (mailboxUrl) el('serviceUrl').value = mailboxUrl;
+  }
+  say(el('profileHint'), email
+    ? (directory.me ? '绑定后可在其他设备上登录。' : '首次登录后本机将绑定该邮箱。') +
+      '多台设备共享昵称和好友，聊天记录各自保留。'
+    : view === 'rename' ? '好友和收到申请的人会看到新昵称。'
+    : mailboxUrl ? '请先收完原有留言。开通后旧留言将无法领取，双方互加好友后可以继续投递。'
+    : '向信箱管理员索取邀请，每份邀请只能注册一次，10 分钟内有效。注册后可再绑定邮箱。');
+}
 function updateContacts() {
-  const { me: account, friends, incoming, outgoing, active } = directory;
+  const { me: account, friends, incoming, outgoing, active, emailPending } = directory;
   say(el('requestCount'), String(incoming.length));
   el('requestCount').hidden = !incoming.length;
   el('friends').setAttribute('aria-label', incoming.length ? `好友，${incoming.length} 条新申请` : '好友');
-  say(el('accountTitle'), account ? '我的好友' : mailboxUrl ? '开通好友功能' : '邀请注册');
-  say(el('accountHint'), account
+  say(el('accountTitle'), emailPending ? '继续邮箱验证' : directory.revoked ? '重新登录' :
+    account ? '我的好友' : mailboxUrl ? '开通好友功能' : '注册或登录');
+  say(el('accountHint'), emailPending ? '粘贴邮件中的一次性登录链接' : directory.revoked ? '本机已退出信箱' : account
     ? (incoming.length ? `${incoming.length} 条申请待处理` : `${friends.length} 位好友 · 点击添加或聊天`)
-    : mailboxUrl ? '设置昵称，生成你的好友码' : '注册后用好友码添加联系人');
+    : mailboxUrl ? '设置昵称，生成你的好友码' : '添加好友，在多台设备间同步联系人');
   if (!contacts.open) return;
-  if (removal && !validTarget(removal)) removal = null;
-  const profile = !account || editing;
-  const waiting = Boolean(mailboxUrl && !account && !directory.synced);
-  say(el('contactsTitle'), removal ? '删除好友？' : editing ? '修改昵称' :
-    account || waiting ? '好友' : mailboxUrl ? '开通好友功能' : '邀请注册');
-  el('sync').hidden = !mailboxUrl || editing || Boolean(removal);
-  el('profileForm').hidden = !profile || waiting;
-  el('addressBook').hidden = profile || Boolean(removal);
-  el('removePane').hidden = !removal;
-  el('backToPair').hidden = !active || editing || Boolean(removal);
-  if (removal) {
-    say(el('removeName'), removal.name);
-    say(el('removePeer'), removal.peer);
+  const view = contactView();
+  const titles = {
+    book: '好友', waiting: '好友', email: account ? '绑定邮箱' : '邮箱注册或登录',
+    login: '验证邮箱', invite: '邀请注册', profile: '开通好友功能', rename: '修改昵称',
+    remove: '删除好友？', select: '选择聊天设备', devices: '已登录的设备', revoke: '让这台设备退出？'
+  };
+  say(el('contactsTitle'), titles[view]);
+  el('sync').hidden = !['book', 'waiting', 'devices', 'select'].includes(view);
+  el('retryLogin').hidden = view !== 'waiting';
+  el('profileForm').hidden = !['email', 'invite', 'profile', 'rename'].includes(view);
+  el('loginForm').hidden = view !== 'login';
+  el('addressBook').hidden = view !== 'book';
+  el('removePane').hidden = view !== 'remove';
+  el('devicesPane').hidden = view !== 'devices' && view !== 'select';
+  el('revokePane').hidden = view !== 'revoke';
+  el('backToPair').hidden = !active || view !== 'book';
+  if (view === 'waiting') return;
+  if (view === 'login') {
+    say(el('loginHost'), directory.emailUrl || '信箱地址未确认，请取消后重试');
+    el('loginNamePane').hidden = Boolean(account);
+    say(el('finishLogin'), account ? '确认绑定' : '确认注册或登录');
     return;
   }
-  if (profile) {
-    say(el('profileHint'), editing ? '好友和收到申请的人会看到新昵称。' : mailboxUrl
-      ? '请先收完原有留言。开通后旧留言将无法领取，双方互加好友后可以继续投递。'
-      : '一台设备一个账号。请向信箱管理员索取专属邀请，每份邀请只能注册一次，10 分钟内有效。');
-    el('newAccount').hidden = Boolean(mailboxUrl);
-    el('cancelEdit').hidden = !editing;
-    say(el('saveProfile'), editing ? '保存昵称' : mailboxUrl ? '生成好友码' : '注册并加入信箱');
+  if (!el('profileForm').hidden) return drawProfile(view);
+  if (view === 'select' || view === 'devices') return drawDevices(view === 'select' ? target : null);
+  if (view === 'revoke') return say(el('revokePeer'), target);
+  if (view === 'remove') {
+    say(el('removeName'), target.name);
+    say(el('removePeer'), target.peer);
     return;
   }
+  say(el('accountDevices'), emailAccount() ? '设备 · ' + directory.devices.length : '绑定邮箱');
   say(el('myName'), account.name);
   say(el('friendCode'), account.code);
   const version = JSON.stringify([active, friends, incoming, outgoing]);
@@ -517,38 +657,52 @@ function updateContacts() {
     ? '点击昵称聊天。仅收发当前对话的消息，切换时会清空未发送的草稿。'
     : '还没有好友。把你的好友码私下发给对方，或输入对方的好友码。');
 }
-el('friends').onclick = el('getStarted').onclick = () => {
+el('friends').onclick = el('getStarted').onclick = el('mailboxLogin').onclick = () => {
   if (!ready || busy || covered) return;
+  closeSettings();
   contacts.showModal();
-  updateContacts();
-  contacts.scrollTop = 0;
-  contactControls();
-  if (!el('profileForm').hidden) el('nickname').focus();
+  showContactPage();
+  if (!el('profileForm').hidden) el(el('emailFields').hidden ? 'nickname' : 'serviceUrl').focus();
 };
 el('hideContacts').onclick = contacts.oncancel = closeContacts;
 el('sync').onclick = () => contactWrite('refresh', {}, '好友列表已刷新');
 el('backToPair').onclick = () => contactWrite('back', {}, '', closeContacts);
 el('editName').onclick = () => {
-  editing = true;
+  showContactPage('rename');
   el('nickname').value = directory.me.name;
-  updateContacts();
-  contactNotice();
   el('nickname').focus();
 };
-el('keepFriend').onclick = el('cancelEdit').onclick = () => {
-  removal = null;
-  editing = false;
+el('keepFriend').onclick = el('cancelEdit').onclick = el('leaveDevices').onclick = () => showContactPage();
+el('doRemove').onclick = () => {
+  if (contactView() === 'remove') commitContact('remove', target, '已删除好友');
+};
+el('retryLogin').onclick = el('bindEmail').onclick = el('accountDevices').onclick = () => {
+  showContactPage(emailAccount() ? 'devices' : 'email');
+  if (!emailAccount()) el('email').focus();
+};
+el('keepDevice').onclick = () => showContactPage('devices');
+el('doRevoke').onclick = () => {
+  if (contactView() !== 'revoke') return;
+  contactWrite('revoke', { peer: target }, '该设备已退出', () => showContactPage('devices'));
+};
+el('chooseInvite').onclick = () => {
+  showContactPage('invite');
+  el('ticket').focus();
+};
+el('useTicket').onclick = () => {
+  viaTicket = !viaTicket;
+  clearTicket();
+  el('serviceUrl').value = '';
   updateContacts();
   contactNotice();
-};
-el('doRemove').onclick = () => {
-  if (removal && validTarget(removal)) commitContact('remove', removal, '已删除好友');
+  el(viaTicket ? 'ticket' : 'serviceUrl').focus();
 };
 el('ticket').oninput = e => {
   const value = e.target.value.trim();
   clearTicket();
   const host = inviteHost(value);
   if (!host) return contactNotice('', '请一次粘贴完整的管理员邀请。');
+  if (mailboxUrl && 'https://' + host !== mailboxUrl) return contactNotice('', '请使用当前私有信箱的邀请。');
   contactTicket = value;
   say(el('ticketHost'), host);
   el('ticket').hidden = true;
@@ -559,15 +713,59 @@ el('replaceTicket').onclick = () => { clearTicket(); el('ticket').focus(); };
 el('profileForm').onsubmit = e => {
   e.preventDefault();
   if (el('saveProfile').disabled || el('profileForm').hidden) return;
+  const view = contactView();
+  if (view === 'email') {
+    if (viaTicket && !contactTicket) return contactNotice('', '请先粘贴管理员邀请。');
+    const url = viaTicket ? 'https://' + inviteHost(contactTicket) :
+      mailboxUrl || el('serviceUrl').value.trim().replace(/\/$/, '');
+    if (url.length > 260 || !mailboxPattern.test(url)) return contactNotice('', '请填写完整的 https://…run.app 信箱地址。');
+    const email = el('email').value.trim();
+    if (!email) return contactNotice('', '请填写接收登录邮件的邮箱。');
+    const body = { url, email };
+    if (viaTicket) body.invite = contactTicket;
+    clearTicket();
+    contactWrite('email_start', body, '请查收登录邮件', () => showContactPage());
+    return;
+  }
   const name = el('nickname').value.trim();
   if (!name || Array.from(name).length > 20) return contactNotice('', '昵称需要 1 至 20 个字。');
   if (!mailboxUrl && !contactTicket) return contactNotice('', '请先粘贴管理员邀请。');
   const body = mailboxUrl ? { name } : { name, invite: contactTicket };
   clearTicket();
-  contactWrite(mailboxUrl ? 'profile' : 'register', body, editing ? '昵称已更新' : '已注册，可以添加好友了', () => {
-    editing = false;
-    el('nickname').value = '';
-  });
+  contactWrite(mailboxUrl ? 'profile' : 'register', body,
+    view === 'rename' ? '昵称已更新' : '已注册，可以添加好友了', () => showContactPage());
+};
+el('loginLink').oninput = e => {
+  const link = e.target.value.trim();
+  clearLink();
+  if (!directory.emailPending || !contacts.open) return;
+  try {
+    const url = new URL(link);
+    if (link.length > 4096 || url.protocol !== 'https:' || url.username || url.password || url.port ||
+        !/\.(firebaseapp\.com|web\.app)$/.test(url.hostname) ||
+        !['/__/auth/action', '/__/auth/links'].includes(url.pathname) || !url.search) throw new Error();
+  } catch {
+    return contactNotice('', '请从登录邮件中复制完整的链接地址。');
+  }
+  loginLink = link;
+  el('loginLink').hidden = true;
+  el('linkPreview').hidden = false;
+  contactNotice();
+};
+el('replaceLink').onclick = () => { clearLink(); el('loginLink').focus(); };
+el('cancelLogin').onclick = () => {
+  clearRegistration();
+  contactWrite('cancel_login', {}, '登录已取消', () => showContactPage());
+};
+el('loginForm').onsubmit = e => {
+  e.preventDefault();
+  if (el('finishLogin').disabled || el('loginForm').hidden || !directory.emailPending) return;
+  const name = directory.me ? '' : el('loginName').value.trim();
+  if (Array.from(name).length > 20) return contactNotice('', '昵称最多 20 个字，已有账号请留空。');
+  if (!loginLink) return contactNotice('', '请先粘贴邮件中的登录链接。');
+  const body = { name, link: loginLink, session: directory.emailSession };
+  clearLink();
+  contactWrite('email_login', body, directory.me ? '已绑定邮箱' : '已登录', () => showContactPage());
 };
 el('addForm').onsubmit = e => {
   e.preventDefault();
@@ -581,6 +779,8 @@ const actions = {
   clear: ['清空聊天记录？', '会清空本机所有插件中的记录并取消本机待发消息。已发出的消息不会撤回。', '确认清空'],
   unpair: ['解除配对？', '会清空本机记录并取消本机待发消息。已发出的消息不会撤回。再次联系需要重新配对。', '解除配对'],
   'cloud/join': ['加入私有信箱？', '请先与邀请人核对上方地址。服务方可见设备码和收发时间，离线消息会在本机加密。', '确认加入'],
+  logout: ['仅退出本机？', '本机将退出私有信箱，清除云好友的本机待发消息。邮箱账号、好友关系和其他设备的登录会保留。直接配对不受影响。', '确认退出本机'],
+  unverified: ['退出信箱？', '暂时无法确认账号类型。邮箱账号仅退出本机，未绑定邮箱的账号会注销并删除好友关系。本机云好友待发消息会被清除，直接配对不受影响。', '确认退出'],
   'cloud/leave': ['退出信箱并注销账号？', '注销将删除本机的云端账号、所有好友关系和云好友的本机待发消息。直接配对和它的待发消息会保留。即使信箱无法连接，也会停用本机的信箱功能。再次加入需要新邀请。', '确认注销并退出']
 };
 function confirmAction(op, host = '') {
@@ -591,11 +791,13 @@ function confirmAction(op, host = '') {
   error('actionError');
   el('details').hidden = Boolean(op);
   el('confirm').hidden = !op;
-  say(el('settingsTitle'), op ? actions[op][0] : '聊天设置');
+  const action = op !== 'cloud/leave' ? actions[op] : emailAccount() || directory.revoked
+    ? actions.logout : !directory.synced ? actions.unverified : actions[op];
+  say(el('settingsTitle'), op ? action[0] : '聊天设置');
   say(el('confirmHost'), host);
   el('confirmHost').hidden = !host;
   if (op) {
-    const [, note, label] = actions[op];
+    const [, note, label] = action;
     say(el('confirmText'), note + (mailboxUrl && op === 'unpair' ? '本机会保留信箱设置。' : ''));
     say(el('proceed'), label);
     el('proceed').classList.toggle('danger', op !== 'cloud/join');

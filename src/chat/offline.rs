@@ -73,6 +73,7 @@ impl Chat {
                 "请先断开当前信箱"
             );
             ensure!(!r.cloud.busy, "请等待信箱操作完成");
+            ensure!(!r.directory.login_pending(), "请先取消邮箱登录");
             r.cloud.busy = true;
             r.revision += 1;
         }
@@ -103,13 +104,11 @@ impl Chat {
             r.revision += 1;
             mailbox
         };
-        self.finish(
-            mailbox
-                .leave(&self.secret)
-                .await
-                .context("本机已断开，未确认服务端注销。请联系信箱管理员"),
-            "本机已退出私有信箱",
-        )
+        let outcome = match mailbox.leave(&self.secret).await {
+            Err(e) if e.is::<crate::mailbox::NotEnrolled>() => Ok(()),
+            result => result.context("本机已断开，未确认服务端退出。请联系信箱管理员"),
+        };
+        self.finish(outcome, "本机已退出私有信箱")
     }
     pub(super) async fn queue(
         &self,
@@ -126,11 +125,17 @@ impl Chat {
             r.peer == Some(peer) && r.cloud.epoch == epoch && r.mail_allowed()
         };
         ensure!(current(), "绑定已变更");
-        let packet = mailbox
-            .prepare(&self.secret, &peer, &id, at, &wire.text)
-            .await?;
+        let packet = self.checked(
+            &mailbox,
+            mailbox
+                .prepare(&self.secret, &peer, &id, at, &wire.text)
+                .await,
+        )?;
         ensure!(current(), "绑定已变更");
-        mailbox.queue(&self.secret, &peer, &id, packet).await
+        self.checked(
+            &mailbox,
+            mailbox.queue(&self.secret, &peer, &id, packet).await,
+        )
     }
     // The visible local panel ticks once per state read. Take a maximum of
     // one automatic batch per minute across panels, never while unattended.
@@ -194,6 +199,6 @@ impl Chat {
             Ok(())
         }
         .await;
-        self.finish_at(result, "已检查信箱", Some(epoch))
+        self.finish_at(self.checked(&mailbox, result), "已检查信箱", Some(epoch))
     }
 }

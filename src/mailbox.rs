@@ -6,7 +6,7 @@ use iroh::{PublicKey, SecretKey};
 use reqwest::{redirect, Client};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -59,7 +59,29 @@ pub fn invitation(text: &str) -> Option<Invitation> {
 pub struct Mailbox {
     pub url: String,
     client: Client,
+    session: Arc<()>,
 }
+
+// A stale request must not detach a new login, even on the same endpoint.
+#[derive(Debug)]
+pub(crate) struct NotEnrolled;
+
+impl std::fmt::Display for NotEnrolled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("本机未登记或已被移除，请重新登录")
+    }
+}
+impl std::error::Error for NotEnrolled {}
+
+#[derive(Debug)]
+pub(crate) struct Denied(&'static str);
+
+impl std::fmt::Display for Denied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Denied {}
 #[derive(Deserialize)]
 pub struct Packet {
     pub id: Uuid,
@@ -93,7 +115,19 @@ impl Mailbox {
             .https_only(!cfg!(test))
             .build()
             .context("无法启动安全连接")?;
-        Ok(Self { url, client })
+        Ok(Self {
+            url,
+            client,
+            session: Arc::new(()),
+        })
+    }
+
+    pub(crate) fn matches(&self, current: Option<&Self>) -> bool {
+        current.is_some_and(|m| Arc::ptr_eq(&self.session, &m.session))
+    }
+
+    pub(crate) fn invalidate(&mut self) {
+        self.session = Arc::new(());
     }
 
     pub(crate) async fn request(&self, sk: &SecretKey, action: &str, body: Value) -> Result<Value> {
@@ -118,10 +152,23 @@ impl Mailbox {
             bail!(
                 "{}",
                 match data["error"].as_str().unwrap_or_default() {
-                    "not_enrolled" => "本机未登记，请断开后用新邀请加入",
+                    "not_enrolled" => return Err(NotEnrolled.into()),
+                    "email_disabled" => "此信箱尚未启用邮箱登录",
+                    "email_invalid" => "请核对邮箱地址",
+                    "email_required" => return Err(Denied("需要先验证邮箱才能继续").into()),
+                    "account_denied" =>
+                        return Err(Denied("此账号无权访问，请联系信箱管理员").into()),
+                    "account_limit" => "此信箱已达账号上限，请联系信箱管理员",
+                    "email_expired" => "邮件链接已过期或已使用，请重新获取",
+                    "email_unverified" => "邮件链接无法验证，请使用本次收到的完整链接",
+                    "email_limit" => "邮件发送次数已达上限，请稍后再试",
+                    "email_unavailable" => "邮箱验证服务暂时不可用，请稍后重试",
+                    "device_conflict" => "本机密钥或原资料与该账号冲突，请使用原账号或新的设备身份",
+                    "device_changed" => "设备列表已变更，请刷新",
+                    "private_only" => "此邮箱未获授权，请联系信箱管理员",
                     "peer_not_enrolled" => "对方还没加入同一个信箱",
                     "invite_used" | "invalid_invite" => "邀请无效、已用或过期，请重新生成",
-                    "device_limit" => "信箱已达设备上限",
+                    "device_limit" => "已达设备上限，请先移除不用的设备",
                     "registration_limit" => "信箱过去 24 小时的注册名额已用完，请稍后再试",
                     "invalid_name" => "请使用 1 至 20 个可显示的字符作为昵称",
                     "invalid_code" => "请核对好友码",
@@ -147,6 +194,45 @@ impl Mailbox {
     pub async fn enroll(&self, sk: &SecretKey, invite: Invitation) -> Result<()> {
         self.register(sk, invite, None).await?;
         Ok(())
+    }
+    pub(crate) async fn email_start(
+        &self,
+        sk: &SecretKey,
+        email: &str,
+        invite: Option<Invitation>,
+    ) -> Result<String> {
+        let mut body = json!({"email":email});
+        if let Some(invite) = invite {
+            ensure!(self.url == invite.url, "邀请与登录信箱地址不符");
+            body["invite"] = json!(invite.token);
+        }
+        let data = self.request(sk, "email_start", body).await?;
+        let challenge = data["challenge"].as_str().context("验证请求无效")?;
+        ensure!(
+            challenge.len() == 32
+                && challenge
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
+            "验证请求无效"
+        );
+        Ok(challenge.to_owned())
+    }
+
+    pub(crate) async fn email_login(
+        &self,
+        sk: &SecretKey,
+        email: &str,
+        challenge: &str,
+        link: &str,
+        name: &str,
+    ) -> Result<Value> {
+        let (public, sig) = capsule::signed_box(sk);
+        let mut body =
+            json!({"email":email,"challenge":challenge,"link":link,"box":public,"keySig":sig});
+        if !name.is_empty() {
+            body["name"] = json!(name);
+        }
+        self.request(sk, "email_login", body).await
     }
     pub(crate) async fn register(
         &self,

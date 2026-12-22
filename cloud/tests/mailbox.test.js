@@ -8,11 +8,11 @@ import { memoryStore } from './memory.js'
 const random = size => randomBytes(size).toString('hex')
 const packet = (size = 48) => randomBytes(size).toString('base64url')
 
-async function fixture(store = memoryStore()) {
+async function fixture(store = memoryStore(), auth = null) {
   let now = Date.now()
   const secret = random(32)
   const clock = () => now
-  let dispatch = await createMailbox(store, secret, clock)
+  let dispatch = await createMailbox(store, secret, clock, auth)
 
   function invite(seconds = 600) {
     const prefix = Math.floor(now / 1000) + seconds + '.' + random(16)
@@ -38,13 +38,21 @@ async function fixture(store = memoryStore()) {
     const run = (action, body) => dispatch(action, request(action, body))
     const enroll = (token = invite()) => run('enroll', { invite: token, box, keySig })
     const register = (name, token = invite()) => run('enroll', { invite: token, box, keySig, name })
-    return { id, box, keySig, request, run, enroll, register }
+    const credentials = (email, name, challenge = random(16)) => ({
+      email, name, challenge, box, keySig,
+      link: 'https://sample.firebaseapp.com/__/auth/action?mode=signIn&oobCode=example-1234'
+    })
+    const login = (email, name) => run('email_login', credentials(email, name))
+    return { id, box, keySig, request, run, enroll, register, credentials, login }
   }
 
   return {
     a: device(), b: device(), c: device(), device, invite, dispatch: (...args) => dispatch(...args), store,
     tick(ms) { now += ms },
-    async restart() { dispatch = await createMailbox(store, secret, clock) }
+    async restart(next = auth) {
+      auth = next
+      dispatch = await createMailbox(store, secret, clock, auth)
+    }
   }
 }
 
@@ -416,11 +424,192 @@ test('bad invitations never reach storage; exhausted signup budget does not bloc
   assert.deepEqual((await post(b, 'remove', { peer: a.id, id }))[1].friends, [])
 })
 
+const alice = 'alice@example.test'
+const bob = 'bob@example.test'
+
+// Simulate a provider which has verified these synthetic inputs, including
+// repeat presentations of a grant. The mailbox must enforce its own checks.
+function verified(mode = 'private', allowlist = [alice, bob]) {
+  const id = value => createHmac('sha256', 'test').update(value).digest('hex')
+  const allowed = new Set(allowlist.map(id))
+  return {
+    mode,
+    allowed: key => mode !== 'private' || allowed.has(key),
+    async preflight(action, { email, challenge }) {
+      if (action === 'email_start') return { challenge: random(16) }
+      return { account: id(email), grant: challenge }
+    }
+  }
+}
+
+async function migration({ a, b, c, restart, store }) {
+  const { me: first } = await a.register('A')
+  const { me: second } = await b.register('B')
+  const [{ id }] = (await a.run('request', { code: second.code })).outgoing
+  await restart(verified())
+  await assert.rejects(c.register('B'), /email_required/)
+  await assert.rejects(c.enroll(), /email_required/)
+  await assert.rejects(c.login('unknown@example.test'), /account_denied/)
+  await assert.rejects(a.run('directory'), /email_required/)
+  await assert.rejects(b.run('accept', { peer: a.id, id }), /email_required/)
+  const { challenge } = await a.run('email_start', { email: alice })
+  const body = a.credentials(alice, 'Overwrite', challenge)
+  const signed = await Promise.allSettled([a.run('email_login', body), a.run('email_login', body)])
+  assert.equal(signed.filter(s => s.reason?.message === 'replay').length, 1)
+  const migrated = signed.find(s => s.status === 'fulfilled').value
+  assert.deepEqual(migrated.me, first)
+  assert.deepEqual(migrated.devices, [a.id])
+  assert.deepEqual(migrated.outgoing, []) // Unverified accounts are hidden.
+  await restart()
+  await assert.rejects(a.run('email_login', body), /replay/)
+  await assert.rejects(a.login(bob), /device_conflict/)
+  await assert.rejects(b.login(alice), /device_conflict/)
+  const upgraded = await b.login(bob)
+  assert.deepEqual(upgraded.me, second)
+  assert.deepEqual(upgraded.incoming, [{ id, peer: a.id, name: 'A', devices: [a.id] }])
+  assert.deepEqual((await a.run('directory')).outgoing, [{ id, peer: b.id, name: 'B', devices: [b.id] }])
+  await b.run('accept', { peer: a.id, id })
+  await a.run('key', { peer: b.id })
+  assert.equal((await store.readMembers()).admissions.length, 2)
+  if (store.inspect) {
+    const stored = JSON.stringify([...store.inspect()])
+    assert(!stored.includes(alice) && !stored.includes(bob) && !stored.includes(body.link))
+  }
+  await restart(verified('private', [alice]))
+  await assert.rejects(b.run('directory'), /account_denied/)
+  await assert.rejects(b.login(bob), /account_denied/)
+  assert.deepEqual((await a.run('directory')).friends, [])
+  await assert.rejects(a.run('key', { peer: b.id }), /not_friends/)
+  await assert.rejects(a.run('request', { code: second.code }), /request_unavailable/)
+  await restart(verified('public'))
+  await assert.rejects(c.enroll(), /email_required/)
+  await restart(verified('invite'))
+  await assert.rejects(a.register('legacy'), /device_conflict/)
+  await c.enroll()
+  await assert.rejects(c.run('key', { peer: b.id }), /not_friends/)
+}
+
+test('private mode blocks unverified enrollments and migrates verified legacy profiles, requests and codes',
+  async () => migration(await fixture()))
+
+async function multipleDevices({ a, b, c, device, dispatch, restart, tick }) {
+  await restart(verified())
+  const d = device()
+  const first = await a.login(alice, 'A')
+  const other = await b.login(bob, 'B')
+  const second = await c.login(alice, 'Not a rename')
+  assert.deepEqual(second.me, { ...first.me, peer: c.id })
+  assert.deepEqual(second.devices, [a.id, c.id])
+  const [{ id }] = (await c.run('request', { code: other.me.code })).outgoing
+  await assert.rejects(a.run('request', { code: other.me.code }), /request_pending/)
+  await assert.rejects(c.run('key', { peer: b.id }), /not_friends/)
+  const fourth = await d.login(bob)
+  assert.deepEqual(fourth.incoming, [{ id, name: 'A', peer: a.id, devices: [a.id, c.id] }])
+  await d.run('accept', { peer: c.id, id })
+  await d.run('profile', { name: 'Bee' })
+  assert.deepEqual((await a.run('directory')).friends, [{ id, name: 'Bee', peer: b.id, devices: [b.id, d.id] }])
+  await assert.rejects(a.run('revoke', { peer: b.id }), /device_changed/)
+  await assert.rejects(a.run('revoke', { peer: a.id }), /bad_request/)
+  await assert.rejects(a.run('key', { peer: c.id }), /not_friends/)
+  for (const actor of [a, c]) for (const peer of [b, d]) {
+    assert.deepEqual(await actor.run('key', { peer: peer.id }), { box: peer.box, keySig: peer.keySig })
+  }
+  const payload = { id: randomUUID(), packet: packet() }
+  await a.run('send', { ...payload, peer: b.id })
+  await c.run('send', { ...payload, peer: d.id })
+  assert.deepEqual((await b.run('poll', { peer: c.id })).messages, [])
+  assert.deepEqual((await d.run('poll', { peer: a.id })).messages, [])
+  await b.run('ack', { peer: c.id, ids: [payload.id] })
+  await b.login(bob) // A fresh sign-in on an active device preserves its inbox.
+  assert.deepEqual((await b.run('poll', { peer: a.id })).messages, [payload])
+  const revoke = d.request('revoke', { peer: b.id })
+  assert.deepEqual((await dispatch('revoke', revoke)).devices, [d.id])
+  await assert.rejects(b.run('directory'), /not_enrolled/)
+  await assert.rejects(a.run('key', { peer: b.id }), /not_friends/)
+  await assert.rejects(b.login(alice), /device_conflict/)
+  assert.deepEqual((await c.run('directory')).friends, [{ id, name: 'Bee', peer: d.id, devices: [d.id] }])
+  assert.deepEqual((await d.run('poll', { peer: c.id })).messages, [payload])
+  await b.login(bob)
+  await restart()
+  await assert.rejects(dispatch('revoke', revoke), /replay/)
+  assert.deepEqual((await b.run('poll', { peer: a.id })).messages, [])
+  await b.run('leave')
+  await d.run('leave')
+  assert.deepEqual((await a.run('directory')).friends, [{ id, name: 'Bee', peer: d.id, devices: [] }])
+  await assert.rejects(c.run('send', { ...payload, peer: d.id }), /not_friends/)
+  await assert.rejects(d.login(alice), /device_conflict/)
+  await assert.rejects(d.login(bob), /registration_limit/)
+  tick(86_400_000)
+  await restart()
+  const replacement = device()
+  const resumed = await replacement.login(bob)
+  assert.deepEqual(resumed.me, { ...other.me, name: 'Bee', peer: replacement.id })
+  assert.deepEqual(resumed.friends, [{ id, name: 'A', peer: a.id, devices: [a.id, c.id] }])
+  await a.run('key', { peer: replacement.id })
+  await replacement.run('leave')
+  await c.run('remove', { peer: replacement.id, id })
+  assert.deepEqual((await a.run('directory')).friends, [])
+  assert.deepEqual((await b.login(bob)).friends, [])
+  await assert.rejects(a.run('request', { code: other.me.code }), /request_unavailable/)
+}
+
+test('account-wide friendship and per-device inbox, revocation, dormancy, replacement and removal',
+  async () => multipleDevices(await fixture()))
+
+test('login grants require signed keys, cannot be used after leave, and cannot downgrade a bound key', async () => {
+  const { a, b, restart, store } = await fixture()
+  const credentials = a.credentials(alice)
+  await assert.rejects(a.run('email_login', credentials), /account_denied/)
+  await restart(verified())
+  await assert.rejects(a.run('email_login', { ...credentials, box: b.box }), /invalid_signature/)
+  await assert.rejects(a.run('email_login', { ...credentials, account: random(32) }), /bad_request/)
+  assert.equal(store.inspect().size, 0)
+  assert.equal((await a.run('email_login', credentials)).me.name, 'DeepChat')
+  await a.run('leave')
+  await restart(verified('invite'))
+  await assert.rejects(a.enroll(), /device_conflict/)
+  await assert.rejects(a.run('email_login', credentials), /replay/)
+  await assert.rejects(a.login(bob), /device_conflict/)
+  await assert.rejects(a.run('directory'), /not_enrolled/)
+})
+
+test('abuse limits follow an account across devices, legacy migration and restarts', async () => {
+  const { a, b, c, device, tick, restart } = await fixture()
+  await a.register('A')
+  const { me } = await b.register('B')
+  const [{ id }] = (await a.run('request', { code: me.code })).outgoing
+  await b.run('decline', { peer: a.id, id })
+  await restart(verified())
+  await a.login(alice)
+  await b.login(bob)
+  await c.login(alice)
+  await assert.rejects(c.run('request', { code: me.code }), /request_unavailable/)
+  for (let i = 0; i < 6; i++) await assert.rejects(a.run('request', { code: random(8) }), /request_unavailable/)
+  await restart()
+  await assert.rejects(c.run('request', { code: me.code }), /request_limit/)
+  tick(86_400_000)
+  await c.run('request', { code: me.code })
+  for (let i = 0; i < 3; i++) await device().login(alice)
+  await assert.rejects(device().login(alice), /device_limit/)
+})
+
+test('dormant accounts count towards the limit but can still return', async () => {
+  const { device, tick } = await fixture(memoryStore(), verified('invite'))
+  for (let i = 0; i < 20; i++) {
+    const member = device()
+    await member.login(i + '@example.test')
+    await member.run('leave')
+    if ((i + 1) % 5 === 0) tick(86_400_000)
+  }
+  await assert.rejects(device().login(alice), /account_limit/)
+  await device().login('0@example.test')
+})
+
 test('Firestore emulator integration', { skip: !process.env.FIRESTORE_EMULATOR_HOST }, async t => {
   assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^(127\.0\.0\.1|localhost):[0-9]+$/)
   const { firestoreStore } = await import('../firestore.js')
   // Isolate the membership, admission window and clocks for each scenario.
-  for (const scenario of [delivery, friendship, cancellation]) {
+  for (const scenario of [delivery, friendship, cancellation, migration, multipleDevices]) {
     await t.test(scenario.name, async () => {
       const store = firestoreStore({ GOOGLE_CLOUD_PROJECT: 'demo-dchat-' + random(6), DCHAT_DATABASE: 'dchat-lite' })
       try {

@@ -15,14 +15,14 @@ impl Drop for TestServer {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires Node 22+, Python 3 and loopback"]
-async fn offline_pair() -> Result<()> {
+fn fixture(email: bool, migration: bool) -> Result<(TestServer, String, String)> {
     let key = hex::encode(SecretKey::generate().to_bytes());
     let mut server = TestServer(
         Command::new("node")
             .arg("cloud/tests/local-server.js")
             .env("DCHAT_INVITE_KEY", &key)
+            .env("DEEPCHAT_TEST_EMAIL", if email { "1" } else { "0" })
+            .env("DEEPCHAT_TEST_MIGRATION", if migration { "1" } else { "0" })
             .stdout(Stdio::piped())
             .spawn()?,
     );
@@ -30,17 +30,26 @@ async fn offline_pair() -> Result<()> {
     BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut url)?;
     let url = url.trim();
     assert!(url.starts_with("http://127.0.0.1:"));
-    let mint = || -> Result<String> {
-        let out = Command::new(if cfg!(windows) { "python" } else { "python3" })
-            .args(["deploy/invite.py", "--url", "https://example.run.app"])
-            .env("DCHAT_INVITE_KEY", &key)
-            .output()?;
-        ensure!(out.status.success(), "mint");
-        let token = String::from_utf8(out.stdout)?;
-        let (prefix, blob) = token.trim().split_once('.').unwrap();
-        let entry = String::from_utf8(B64.decode(blob)?)?.replace("https://example.run.app", url);
-        Ok(format!("{prefix}.{}", B64.encode(entry)))
-    };
+    Ok((server, url.to_string(), key))
+}
+
+fn issue_invite(key: &str, url: &str) -> Result<String> {
+    let out = Command::new(if cfg!(windows) { "python" } else { "python3" })
+        .args(["deploy/invite.py", "--url", "https://example.run.app"])
+        .env("DCHAT_INVITE_KEY", key)
+        .output()?;
+    ensure!(out.status.success(), "mint");
+    let token = String::from_utf8(out.stdout)?;
+    let (prefix, blob) = token.trim().split_once('.').unwrap();
+    let entry = String::from_utf8(B64.decode(blob)?)?.replace("https://example.run.app", url);
+    Ok(format!("{prefix}.{}", B64.encode(entry)))
+}
+
+#[tokio::test]
+#[ignore = "requires Node 22+, Python 3 and loopback"]
+async fn offline_pair() -> Result<()> {
+    let (_server, url, key) = fixture(false, false)?;
+    let mint = || issue_invite(&key, &url);
     let a = tests::fresh();
     let b = tests::fresh();
     let aid = code(&a.secret.public());
@@ -184,5 +193,211 @@ async fn offline_pair() -> Result<()> {
     a.leave().await?;
     fs::remove_dir_all(&a.dir)?;
     fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+const LINK: &str = "https://sample.firebaseapp.com/__/auth/action?mode=signIn&oobCode=example-1234";
+
+async fn start(chat: &Chat, url: &str, email: &str) -> Result<String> {
+    chat.contacts("email_start", json!({"url":url,"email":email}))
+        .await?;
+    let state = chat.view();
+    let directory = &state["directory"];
+    assert_eq!(directory["emailPending"], true);
+    assert_eq!(directory["emailUrl"], url);
+    for private in [LINK, email, &"a".repeat(32)] {
+        assert!(!state.to_string().contains(private));
+    }
+    Ok(directory["emailSession"].as_str().unwrap().to_owned())
+}
+
+async fn login(chat: &Chat, url: &str, email: &str, name: &str) -> Result<()> {
+    let session = start(chat, url, email).await?;
+    chat.contacts(
+        "email_login",
+        json!({"session":session, "name":name, "link":LINK}),
+    )
+    .await?;
+    let state = chat.view();
+    assert_eq!(state["directory"]["emailPending"], false);
+    assert!(state["directory"]["emailSession"].is_null());
+    assert_eq!(state["cloud"]["url"], url);
+    assert_eq!(fs::read_to_string(chat.dir.join("mailbox"))?, url);
+    // After first login only a device identity and the origin may be on disk.
+    for file in fs::read_dir(&chat.dir)? {
+        let path = file?.path();
+        if path.is_file() {
+            let data = fs::read(path)?;
+            for value in [email, LINK, &"a".repeat(32)] {
+                assert!(!data.windows(value.len()).any(|v| v == value.as_bytes()));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Node 22+ and loopback"]
+async fn email_challenge_is_local_single_session_and_bound_to_the_start_origin() -> Result<()> {
+    let (_server, url, _) = fixture(true, false)?;
+    let a = tests::fresh();
+    let dir = a.dir.clone();
+    let email = "a@example.test";
+    let session = start(&a, &url, email).await?;
+    assert_eq!(fs::read_dir(&dir)?.count(), 1);
+    assert!(a
+        .contacts(
+            "email_start",
+            json!({"email":email,"url":"https://other.run.app"})
+        )
+        .await
+        .is_err());
+    for payload in [
+        json!({"link":LINK, "session":session, "url":"https://other.run.app"}),
+        json!({"link":LINK, "session":session, "email":"b@example.test"}),
+        json!({"link":LINK, "session":session, "challenge":"b".repeat(32)}),
+        json!({"link":LINK, "session":Uuid::new_v4()}),
+        json!({"link":LINK}),
+        json!({"link":"https://unexpected.example/","session":session}),
+        json!({"link":format!("{LINK}-bad"), "session":session}),
+    ] {
+        assert!(a.contacts("email_login", payload).await.is_err());
+        assert!(!a.view().to_string().contains(email));
+        assert!(!a.view().to_string().contains("oobCode"));
+    }
+    a.contacts("cancel_login", json!({})).await?;
+    assert_eq!(a.view()["directory"]["emailPending"], false);
+    let next = start(&a, &url, email).await?;
+    assert_ne!(session, next);
+    assert!(a
+        .contacts("email_login", json!({"link":LINK,"session":session}))
+        .await
+        .is_err());
+    drop(a);
+    let a = Chat::open(dir.clone())?;
+    assert_eq!(a.view()["directory"]["emailPending"], false);
+    assert!(a
+        .contacts("email_login", json!({"link":LINK,"session":next}))
+        .await
+        .is_err());
+    login(&a, &url, email, "A").await?;
+    assert!(a
+        .contacts(
+            "email_start",
+            json!({"email":email,"url":"https://other.run.app"})
+        )
+        .await
+        .is_err());
+    assert!(!a.view().to_string().contains(LINK));
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Node 22+ and loopback"]
+async fn email_devices_route_separately_revoke_and_preserve_dormant_friendships() -> Result<()> {
+    let (_server, url, _) = fixture(true, false)?;
+    let a = tests::fresh();
+    let phone = tests::fresh();
+    let b = tests::fresh();
+    let aid = code(&a.secret.public());
+    let mobile = code(&phone.secret.public());
+    let bid = code(&b.secret.public());
+    let manual = code(&SecretKey::generate().public());
+    phone.pair(&manual)?;
+    phone.send(&manual, "local pending".into()).await?;
+    login(&a, &url, "a@example.test", "A").await?;
+    login(&phone, &url, "a@example.test", "").await?;
+    login(&b, &url, "b@example.test", "B").await?;
+    let account = a.view()["directory"]["me"]["code"].clone();
+    assert_eq!(phone.view()["directory"]["me"]["code"], account);
+    assert_eq!(phone.view()["directory"]["me"]["name"], "A");
+    b.contacts("request", json!({"code":account})).await?;
+    let id = b.view()["directory"]["outgoing"][0]["id"].clone();
+    let to_b = json!({"peer":bid,"id":id});
+    let to_a = json!({"peer":aid,"id":id});
+    let to_phone = json!({"peer":mobile,"id":id});
+    a.contacts("refresh", json!({})).await?;
+    a.contacts("accept", to_b.clone()).await?;
+    b.contacts("refresh", json!({})).await?;
+    assert_eq!(
+        b.view()["directory"]["friends"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        b.view()["directory"]["friends"][0]["devices"],
+        json!([aid, mobile])
+    );
+    b.contacts("open", to_phone.clone()).await?;
+    assert_eq!(b.view()["directory"]["active"], mobile);
+    b.send(&mobile, "phone only".into()).await?;
+    a.contacts("open", to_b.clone()).await?;
+    a.poll().await?;
+    assert_eq!(a.view()["messages"], json!([]));
+    phone.contacts("refresh", json!({})).await?;
+    phone.contacts("open", to_b.clone()).await?;
+    phone.poll().await?;
+    assert_eq!(phone.view()["messages"][0]["text"], "phone only");
+    b.contacts("open", to_a.clone()).await?;
+    assert_eq!(b.view()["messages"], json!([]));
+    b.contacts("open", to_phone.clone()).await?;
+    assert_eq!(b.view()["messages"][0]["text"], "phone only");
+    assert!(a.contacts("revoke", json!({"peer":aid})).await.is_err());
+    assert!(a.contacts("revoke", json!({"peer":bid})).await.is_err());
+    a.contacts("revoke", json!({"peer":mobile})).await?;
+    assert_eq!(a.view()["directory"]["devices"], json!([aid]));
+    assert!(phone.poll().await.is_err());
+    assert_eq!(phone.view()["directory"]["revoked"], true);
+    assert!(phone.view()["directory"]["active"].is_null());
+    assert_eq!(phone.view()["peer"], manual);
+    assert_eq!(phone.view()["messages"][0]["text"], "local pending");
+    assert!(phone.send(&bid, "stale".into()).await.is_err());
+    b.contacts("refresh", json!({})).await?;
+    assert!(b.view()["peer"].is_null());
+    assert!(b.contacts("open", to_phone).await.is_err());
+    b.contacts("open", to_a.clone()).await?;
+    a.leave().await?;
+    b.contacts("refresh", json!({})).await?;
+    assert_eq!(b.view()["directory"]["friends"][0]["devices"], json!([]));
+    assert!(b.contacts("open", to_a.clone()).await.is_err());
+    login(&a, &url, "a@example.test", "").await?;
+    assert_eq!(a.view()["directory"]["me"]["code"], account);
+    b.contacts("refresh", json!({})).await?;
+    assert!(b.view()["peer"].is_null());
+    b.contacts("open", to_a).await?;
+    for user in [a, phone, b] {
+        fs::remove_dir_all(&user.dir)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Node 22+, Python 3 and loopback"]
+async fn email_migration_retains_legacy_profile_and_relationship() -> Result<()> {
+    let (_server, url, key) = fixture(true, true)?;
+    let a = tests::fresh();
+    let b = tests::fresh();
+    for (chat, name) in [(&a, "A"), (&b, "B")] {
+        chat.contacts(
+            "register",
+            json!({"name":name,"invite":issue_invite(&key,&url)?}),
+        )
+        .await?;
+    }
+    let profile = a.view()["directory"]["me"].clone();
+    b.contacts("request", json!({"code":profile["code"]}))
+        .await?;
+    a.contacts("refresh", json!({})).await?;
+    let incoming = a.view()["directory"]["incoming"][0].clone();
+    let peer = json!({"peer":incoming["peer"],"id":incoming["id"]});
+    a.contacts("accept", peer.clone()).await?;
+    a.contacts("open", peer.clone()).await?;
+    login(&a, &url, "a@example.test", "").await?;
+    assert_eq!(a.view()["directory"]["me"], profile);
+    assert_eq!(a.view()["directory"]["active"], peer["peer"]);
+    assert_eq!(a.view()["directory"]["friends"][0]["id"], peer["id"]);
+    assert_eq!(a.view()["directory"]["devices"], json!([profile["peer"]]));
+    fs::remove_dir_all(&a.dir)?;
+    fs::remove_dir_all(&b.dir)?;
     Ok(())
 }

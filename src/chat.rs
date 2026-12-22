@@ -187,7 +187,8 @@ impl Chat {
         self.delta(None).unwrap()
     }
     pub fn delta(&self, known: Option<&str>) -> Option<Value> {
-        let r = self.room.lock().unwrap();
+        let mut r = self.room.lock().unwrap();
+        self.check_lease(&mut r);
         let tag = format!("{}-{}", r.revision, u8::from(r.live().is_some()));
         if known == Some(tag.as_str()) {
             return None;
@@ -240,6 +241,7 @@ impl Chat {
         let at = now();
         let (conn, mailbox, epoch, recipient) = {
             let mut r = self.room.lock().unwrap();
+            self.check_lease(&mut r);
             let recipient = r.peer.context("请先选择联系人")?;
             ensure!(code(&recipient) == peer, "绑定已变更，请刷新");
             r.readable()?;
@@ -371,6 +373,7 @@ impl Chat {
     async fn session(&self, c: Connection) -> Result<()> {
         {
             let mut r = self.room.lock().unwrap();
+            self.check_lease(&mut r);
             ensure!(Some(c.remote_id()) == r.peer, "unpaired");
             r.drop_connection();
             r.connection = Some(c.clone());
@@ -418,6 +421,7 @@ impl Chat {
                 );
                 {
                     let mut r = self.room.lock().unwrap();
+                    self.check_lease(&mut r);
                     ensure!(
                         r.peer == Some(c.remote_id())
                             && r.live().map(Connection::stable_id) == Some(c.stable_id()),

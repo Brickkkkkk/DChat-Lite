@@ -121,6 +121,65 @@ pub fn open_offline_capsule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires Node 22+ and npm ci in android/chat"]
+    fn desktop_and_android_exchange_authenticated_capsules() -> Result<()> {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+        use serde_json::{json, Value};
+        use std::process::Command;
+
+        // Fixture seeds only. Neither runtime opens a user profile.
+        let desktop = SecretKey::from_bytes(&[1; 32]);
+        let android = SecretKey::from_bytes(&[2; 32]);
+        let (phone_box, signature) = signed_box(&android);
+        let id = Uuid::new_v4();
+        let at = 1_780_000_123_456;
+        let text = "电脑到手机 🐋";
+        let packet = seal_offline_capsule(
+            &desktop,
+            &android.public(),
+            (&phone_box, &signature),
+            &id,
+            at,
+            text,
+        )?;
+        let (public, key_sig) = signed_box(&desktop);
+        let input = json!({
+            "desktop":hex::encode(desktop.public().as_bytes()),
+            "proof":{"box":public, "keySig":key_sig},
+            "at":at,
+            "incoming":{"id":id,"packet":B64.encode(packet)}
+        });
+        let js = r#"
+            import { deviceIdentity } from './android/chat/messages.js'
+            const { desktop, proof, at, incoming } = JSON.parse(process.argv[1])
+            const phone = deviceIdentity(new Uint8Array(32).fill(2))
+            const received = phone.open(desktop, incoming, at)
+            const outgoing = phone.seal(desktop, proof, '手机到电脑 👋', at + 1)
+            console.log(JSON.stringify({ received, outgoing, device: phone.device }))
+        "#;
+        let output = Command::new("node")
+            .args(["--input-type=module", "--eval", js, &input.to_string()])
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let result: Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(result["device"], hex::encode(android.public().as_bytes()));
+        assert_eq!(
+            result["received"],
+            json!({"id":id,"text":text,"at":at,"mine":false})
+        );
+        let reply = &result["outgoing"];
+        let reply_id = Uuid::parse_str(reply["id"].as_str().context("missing id")?)?;
+        let raw = B64.decode(reply["packet"].as_str().context("missing packet")?)?;
+        let decoded = open_offline_capsule(&desktop, &android.public(), &reply_id, &raw)?;
+        assert_eq!(decoded, (at + 1, "手机到电脑 👋".to_string()));
+        Ok(())
+    }
     #[test]
     fn only_paired_device_can_read_and_authenticate_text() {
         let (a, b, c) = (

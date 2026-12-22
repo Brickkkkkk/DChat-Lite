@@ -1,0 +1,95 @@
+/* The Android shell supplies typography and the light/dark palette. */
+#openFriends { min-width: 50px; padding-inline: 6px; }
+#friendPanel {
+  position: fixed;
+  z-index: 5;
+  inset: 0;
+  max-width: 540px;
+  margin: auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  overflow: hidden;
+}
+#friendPanel header { gap: 6px; border-bottom: 1px solid var(--line); }
+#friendPanel h2, #friendPanel bdi {
+  min-width: 0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  display: block;
+  font-weight: 620;
+}
+#friendPanel [role=status], #friendPanel .fc-note {
+  padding: 9px var(--pad);
+  background: var(--tint);
+  font-size: 13px;
+}
+#friendPanel .fc-note { background: var(--soft); font-size: 12px; }
+#friendPanel [role=status].fine { color: var(--blue); }
+#friendPanel .fc-body { flex: 1; padding: 16px var(--pad) calc(var(--bottom) + 12px); }
+#friendPanel .fc-body > h3:first-child { font-size: 22px; margin-block: 8px; }
+#friendPanel .fc-body > .fine { margin: 5px 0 12px; line-height: 1.7; }
+#friendPanel .fc-wide { width: 100%; min-height: 49px; margin-top: 10px; }
+#friendPanel form:not(.fc-inline, .fc-compose) { margin: 20px 0 12px; }
+#friendPanel label { min-width: 0; margin-bottom: 10px; }
+#friendPanel label input { margin: 7px 0 0; font-weight: 400; }
+#friendPanel form p.fine { margin: 4px 0; }
+#friendPanel code { display: block; overflow-wrap: anywhere; user-select: all; font-size: 12px; }
+#friendPanel .fc-code { background: var(--soft); padding: 12px; border-radius: 11px; margin: 13px 0; }
+#friendPanel .fc-card { padding: 6px 14px; border-radius: 16px; background: var(--tint); }
+#friendPanel .fc-card bdi { font-size: 17px; }
+#friendPanel .fc-card code { font-size: 15px; font-weight: 600; }
+#friendPanel .row { gap: 8px; }
+#friendPanel .row > button:not(.fc-person) { flex: none; }
+#friendPanel .fc-inline { align-items: flex-end; margin-top: 18px; }
+#friendPanel .fc-inline:first-child { margin-top: 0; }
+#friendPanel .fc-inline label { flex: 1; margin: 0; }
+#friendPanel .fc-inline button { min-height: 50px; padding-inline: 17px; }
+#friendPanel .fc-label { margin: 20px 0 8px; font-size: 14px; }
+#friendPanel .fc-line { border-top: 1px solid var(--line); padding: 10px 0; }
+#friendPanel .fc-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+}
+#friendPanel .fc-avatar {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: var(--tint);
+  color: var(--blue);
+  border-radius: 50%;
+  flex: none;
+  font-weight: 600;
+}
+#friendPanel .fc-accept { background: var(--tint); color: var(--blue); padding-inline: 12px; }
+#friendPanel .fc-delete { background: #ad303b; color: white; font-weight: 600; }
+#friendPanel .fc-feed > .fine { max-width: 240px; margin: 15vh auto 0; text-align: center; }
+#friendPanel .fc-compose {
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: flex-end;
+  gap: 9px;
+  padding: 11px var(--pad) var(--bottom);
+}
+#friendPanel .fc-compose button { flex: none; width: 44px; border-radius: 50%; }
+#friendPanel .fc-compose svg { stroke-width: 2.2; }
+@media (max-width: 350px) {
+  #brand img { width: 30px; height: 30px; margin-right: 4px; }
+  #brand h1 { font-size: 20px; }
+  #openFriends { min-width: 44px; }
+  #friendPanel .fc-avatar { display: none; }
+  #friendPanel .fc-card code { font-size: 13px; }
+}
+@media (max-height: 420px) {
+  #friendPanel header { min-height: 46px; padding-block: 1px; }
+  #friendPanel .fc-compose { padding-block: 6px; }
+  #friendPanel .fc-note { display: none; }
+}

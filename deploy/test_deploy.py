@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import io
 import json
+import os
 import subprocess
 import unittest
 from contextlib import redirect_stdout
@@ -43,12 +44,22 @@ class InviteTests(unittest.TestCase):
 
 class DeploymentTests(unittest.TestCase):
     def setUp(self):
+        env = patch.dict(os.environ, {"DCHAT_PRIVATE_MODE": "0",
+                                      "DCHAT_FIREBASE_PROJECT": "sample-spark"}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
         self.cloud = cloud.Cloud("sample-cloud", "us-central1")
         self.commands = []
         self.secret = None
         self.billing = True
         self.db = []
         self.budgets = []
+        self.spark = {"projectId": "sample-spark", "billingEnabled": False, "billingAccountName": ""}
+        self.keys = [{"name": "projects/123/locations/global/keys/mock-id",
+                      "displayName": "Browser key (auto created by Firebase)"}]
+        self.api = "mock_" + "B" * 34
+        self.flags = []
+        self.failed = None
         self.service = {
             "metadata": {"name": cloud.SERVICE, "labels": {"dchatmanaged": "true"}},
             "status": {"url": "https://example.run.app", "latestReadyRevisionName": "r1",
@@ -68,20 +79,52 @@ class DeploymentTests(unittest.TestCase):
         self.stdout = output.__enter__()
         self.addCleanup(output.__exit__, None, None, None)
 
+    def update(self, settings):
+        entries = self.service["spec"]["template"]["spec"]["containers"][0]["env"]
+        entries[:] = [item for item in entries if item["name"] not in settings]
+        entries.extend({"name": name, "value": value} for name, value in settings.items())
+
     def fake_cli(self, cmd, input=None, **kwargs):
-        self.assertIn("--project=sample-cloud", cmd)
         self.assertIn("--no-log-http", cmd)
         self.assertIn("--quiet", cmd)
+        self.assertEqual(kwargs["env"]["CLOUDSDK_CORE_DISABLE_FILE_LOGGING"], "true")
+        self.assertEqual(kwargs["stderr"], subprocess.PIPE)
         action = " ".join(cmd[1:]).split(" --")[0]
         self.commands.append(cmd)
+        spark = {
+            "billing projects describe sample-spark": self.spark,
+            "services api-keys list": self.keys,
+            "services api-keys get-key-string mock-id": {"keyString": self.api},
+        }
+        project = "sample-spark" if action in spark else "sample-cloud"
+        self.assertEqual([v for v in cmd if v.startswith("--project=")], ["--project=" + project])
+        if action.startswith("services api-keys get-key-string"):
+            self.assertIn("--location=global", cmd)
+        for arg in cmd:
+            if arg.startswith("--flags-file="):
+                path = Path(arg.split("=", 1)[1])
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(action, "run services update dchat-lite")
+                self.flags.append(path)
+                payload = json.loads(path.read_text())
+                self.assertEqual(list(payload), ["--update-env-vars"])
+                self.assertEqual(set(payload["--update-env-vars"]), set(cloud.EMAIL_SETTINGS))
+                if action != self.failed:
+                    self.update(payload["--update-env-vars"])
+        if action == self.failed:
+            raise subprocess.CalledProcessError(1, cmd, stderr="sensitive: " + self.api)
+        if action in spark:
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(spark[action]))
         if action == "secrets create dchat-lite-invites":
             self.assertRegex(input, "^[0-9a-f]{64}$")
             self.secret = input
         if action == "run deploy dchat-lite":
+            options = next(v.split("=", 1)[1] for v in cmd if v.startswith("--update-env-vars="))
+            self.update(dict(item.split("=", 1) for item in options.split(",")))
             source = Path(next(v.split("=", 1)[1] for v in cmd if v.startswith("--source=")))
             self.assertEqual({p.name for p in source.iterdir()}, {
                 "Dockerfile", "server.js", "mailbox.js", "protocol.js", "http.js",
-                "firestore.js", "package.json", "package-lock.json"
+                "firestore.js", "package.json", "package-lock.json", "email.js", "accounts.js"
             })
         results = {
             "billing projects describe sample-cloud": {"billingEnabled": self.billing,
@@ -141,6 +184,124 @@ class DeploymentTests(unittest.TestCase):
         self.budgets = [{"displayName": "DChat Lite - sample-cloud"}]
         self.cloud.budget()
         self.assertEqual(self.commands[-1][1:4], ["billing", "budgets", "list"])
+
+    def configure(self, *flags):
+        with patch("sys.argv", ["cloud.py", "configure-email", "sample-cloud", "us-central1", *flags]):
+            cloud.main()
+
+    def test_first_revision_private_empty_and_redeploy_preserves_settings(self):
+        with patch.dict(os.environ, DCHAT_PRIVATE_MODE="1"):
+            self.cloud.deploy()
+        deploy = [cmd for cmd in self.commands if cmd[1:3] == ["run", "deploy"]]
+        self.assertEqual(len(deploy), 1)
+        self.assertIn("--update-env-vars=GOOGLE_CLOUD_PROJECT=sample-cloud,"
+                      "DCHAT_DATABASE=dchat-lite,DCHAT_ACCESS_MODE=private", deploy[0])
+        self.assertFalse(any(cmd[1:4] == ["run", "services", "update"] for cmd in self.commands))
+        with self.assertRaisesRegex(SystemExit, "disabled"):
+            self.cloud.invite()
+        self.assertNotIn("secrets versions access", str(self.commands[-1]))
+        self.commands.clear()
+        with patch.object(cloud.getpass, "getpass", side_effect=AssertionError("interactive")):
+            self.configure("--empty")
+        expected = {"DCHAT_ACCESS_MODE": "private", "DCHAT_FIREBASE_PROJECT": "sample-spark",
+                    "DCHAT_FIREBASE_API_KEY": self.api, "DCHAT_PRIVATE_IDS": ""}
+        self.assertEqual(cloud.email_settings(self.service), expected)
+        self.assertEqual(len(self.flags), 1)
+        self.assertFalse(self.flags[0].exists())
+        self.assertTrue(all(cmd[1:3] in (["run", "services"], ["billing", "projects"],
+                                        ["services", "api-keys"]) for cmd in self.commands))
+        self.cloud.deploy()
+        self.assertEqual(cloud.email_settings(self.service), expected)
+        self.assertNotIn(self.api, str(self.commands) + self.stdout.getvalue())
+
+    def test_interactive_uses_node_compatible_ids_and_private_file_only(self):
+        self.secret = "ab" * 32
+        entries = ["  A.B+mail@EXAMPLE.test  ", "Bob@example.test"]
+        with patch.object(cloud.getpass, "getpass", side_effect=entries) as prompt:
+            self.configure()
+        self.assertEqual(prompt.call_count, 2)
+        # Fixed vectors from cloud/email.js using the synthetic secret above.
+        ids = ["99dcb717eac7db6dbec466cc2f2f9bc6b312dfca339eb0a6eb5ad36b048f67b7",
+               "c2c00f486156f9ee875cbf1aabaa644ea7643556b48298d75c6eaaf8c4a4dd55"]
+        expected = cloud.email_settings(self.service)
+        self.assertEqual(expected["DCHAT_PRIVATE_IDS"], ":".join(ids))
+        self.assertEqual(expected["DCHAT_ACCESS_MODE"], "private")
+        del os.environ["DCHAT_FIREBASE_PROJECT"]
+        with self.assertRaisesRegex(SystemExit, "Refusing"):
+            self.configure("--empty")
+        self.cloud.deploy()
+        self.assertEqual(cloud.email_settings(self.service), expected)
+        for value in [*ids, *entries, self.api, self.secret]:
+            self.assertNotIn(value.lower().strip(), (str(self.commands) + self.stdout.getvalue()).lower())
+        self.assertFalse(self.flags[0].exists())
+
+    def test_no_upgrade_billing_link_or_writes_on_unsafe_spark_selection(self):
+        for project in ("sample-cloud", "", "bad.project"):
+            with patch.dict(os.environ, DCHAT_FIREBASE_PROJECT=project), self.assertRaisesRegex(
+                    SystemExit, "separate"):
+                self.configure("--empty")
+        for fields in ({"billingEnabled": True}, {"billingAccountName": "billingAccounts/closed"},
+                       {"billingEnabled": None}, {"projectId": "other-project"}):
+            with patch.dict(self.spark, fields), self.assertRaisesRegex(SystemExit, "no linked billing"):
+                self.configure("--empty")
+        self.assertTrue(all(cmd[1:4] in (["run", "services", "describe"],
+                                        ["billing", "projects", "describe"]) for cmd in self.commands))
+        self.assertFalse(self.flags)
+
+    def test_configured_mailbox_never_silently_rotates_account_secret(self):
+        self.secret = "ab" * 32
+        self.update({"DCHAT_FIREBASE_PROJECT": "sample-spark", "DCHAT_ACCESS_MODE": "private"})
+        with patch.object(self.cloud, "secret_version", return_value="2"), self.assertRaisesRegex(
+                SystemExit, "Secret version mismatch"):
+            self.cloud.deploy()
+        self.assertFalse(any(cmd[1:3] == ["run", "deploy"] for cmd in self.commands))
+
+    def test_private_traffic_validation_accepts_latest_and_flags_old_tagged_revisions(self):
+        status = self.service["status"]
+        status["traffic"] = [{"latestRevision": True, "percent": 100}, {"revisionName": "old"}]
+        cloud.check_ready(self.service, private=True)
+        for target in ({"revisionName": "old", "percent": 1}, {"revisionName": "old", "tag": "test"}):
+            status["traffic"] = [target]
+            with self.assertRaisesRegex(SystemExit, "older Cloud Run revision"):
+                cloud.check_ready(self.service, private=True)
+
+    def test_api_key_errors_are_actionable_and_redacted(self):
+        original = self.keys[0]
+        for keys in ([], [original, original], [{**original, "displayName": "Android key"}],
+                     [{**original, "deleteTime": "2025-01-01T00:00:00Z"}]):
+            self.keys = keys
+            with self.assertRaisesRegex(SystemExit, "Browser key"):
+                self.configure("--empty")
+        self.keys = [original]
+        for action in ("billing projects describe sample-spark", "services api-keys list",
+                       "services api-keys get-key-string mock-id"):
+            self.failed = action
+            with self.assertRaisesRegex(SystemExit, "permissions") as error:
+                self.configure("--empty")
+            self.assertNotIn(self.api, str(error.exception))
+        self.assertFalse(self.flags)
+        self.failed = "run services update dchat-lite"
+        with self.assertRaisesRegex(SystemExit, "gcloud run services failed") as error:
+            self.configure("--empty")
+        self.assertFalse(self.flags[0].exists())
+        self.assertNotIn(self.api, str(error.exception) + self.stdout.getvalue() + str(self.commands))
+
+    def test_hidden_prompts_require_two_distinct_valid_addresses_and_unchanged_revision(self):
+        self.secret = "ab" * 32
+        for values in (["a..b@example.test"], ["a@-x.test"], ["a@example.test", " A@example.TEST "],
+                       cloud.getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+            with patch.object(cloud.getpass, "getpass", side_effect=values), self.assertRaises(SystemExit):
+                self.configure()
+        values = iter(["a@example.test", "b@example.test"])
+
+        def concurrent_update(_):
+            self.update({"DCHAT_PRIVATE_IDS": "changed"})
+            return next(values)
+
+        with patch.object(cloud.getpass, "getpass", side_effect=concurrent_update), self.assertRaisesRegex(
+                SystemExit, "changed"):
+            self.configure()
+        self.assertFalse(self.flags)
 
 
 if __name__ == "__main__":

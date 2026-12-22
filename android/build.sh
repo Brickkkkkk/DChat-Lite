@@ -22,6 +22,9 @@ public="$project/../mobile/public"
 for file in index.html style.css app.js api.js logo.png icon-192.png icon-512.png manifest.webmanifest; do
     cp "$public/$file" "$tmp/assets/"
 done
+# Build friend chat only into the local Android origin. The remote Agent
+# web client does not receive this entry point or the phone identity.
+node "$project/chat/bundle.js" "$tmp/assets"
 cp "$public/logo.png" "$tmp/res/drawable-nodpi/jellyfish.png"
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/resources.zip"
 "$tools/aapt2" link -o "$tmp/base.apk" -I "$jar" --manifest "$project/AndroidManifest.xml" \

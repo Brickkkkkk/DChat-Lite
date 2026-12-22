@@ -8,3 +8,5 @@
 !protocol.js
 !http.js
 !firestore.js
+!accounts.js
+!email.js

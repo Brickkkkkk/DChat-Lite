@@ -131,7 +131,10 @@ public final class MainActivity extends Activity {
             if (!HOST.equals(url.getEncodedAuthority())) {
                 // Let WebView handle normal HTTPS requests including CORS,
                 // certificate verification and the API's redirect policy.
-                if (!request.isForMainFrame() && "/api/mobile".equals(path)
+                boolean mailbox = url.getEncodedAuthority() != null
+                        && url.getEncodedAuthority().matches("[a-z0-9-]+(?:[.][a-z0-9-]+)*[.]run[.]app")
+                        && path.matches("/v1/(?:email_start|email_login|directory|profile|revoke|request|accept|decline|cancel|remove|key|send|poll|ack|leave)");
+                if (!request.isForMainFrame() && ("/api/mobile".equals(path) || mailbox)
                         && ("POST".equals(method) || "OPTIONS".equals(method))) return null;
                 return blocked();
             }
@@ -141,8 +144,10 @@ public final class MainActivity extends Activity {
             String type;
             switch (path) {
                 case "/": path = "/index.html"; type = "text/html"; break;
+                case "/friends.js":
                 case "/app.js":
                 case "/api.js": type = "text/javascript"; break;
+                case "/friends.css":
                 case "/style.css": type = "text/css"; break;
                 case "/manifest.webmanifest": type = "application/manifest+json"; break;
                 case "/icon-192.png":

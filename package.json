@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-dchat-lite",
-  "version": "0.5.0",
-  "description": "DeepChat adds one-to-one P2P chat and optional invitation-only friend accounts to the DeepSeek Harness sidebar, with an encrypted local outbox and an optional self-hosted mailbox.",
+  "version": "0.6.0",
+  "description": "DeepChat adds one-to-one P2P chat and optional private email accounts with multi-device sign-in to the DeepSeek Harness sidebar, with an encrypted local outbox and an optional self-hosted mailbox.",
   "author": "Brickkkkkk",
   "homepage": "https://github.com/Brickkkkkk/DeepChat#readme",
   "repository": {
