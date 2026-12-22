@@ -6,8 +6,8 @@
       "name": "dsh-plugin-dchat-lite",
       "title": "DChat Lite · 双人私聊",
       "description": {
-        "zh": "在 DSH 侧边栏与使用 DSH、Codex 或 WorkBuddy 的好友文字私聊。支持 macOS arm64 和 Windows x64。",
-        "en": "Chat one-to-one in the DSH sidebar with a friend using DSH, Codex or WorkBuddy. Supports macOS arm64 and Windows x64."
+        "zh": "在 DSH 侧边栏与使用 DSH、Codex 或 WorkBuddy 的好友文字私聊。默认 P2P，可自建离线信箱。支持 macOS arm64 和 Windows x64。",
+        "en": "Chat one-to-one in the DSH sidebar with a friend using DSH, Codex or WorkBuddy. P2P by default with an optional private mailbox. Supports macOS arm64 and Windows x64."
       },
       "author": "Brickkkkkk",
       "homepage": "https://github.com/Brickkkkkk/DChat-Lite",
@@ -23,6 +23,8 @@
           "聊天",
           "chat",
           "DSH",
+          "P2P",
+          "离线信箱",
           "DeepSeek Harness",
           "Codex",
           "WorkBuddy"
@@ -30,12 +32,12 @@
       },
       "versions": [
         {
-          "version": "0.1.0",
-          "publishTimestamp": 1797924535,
+          "version": "0.2.0",
+          "publishTimestamp": 1797926578,
           "source": {
             "type": "git",
             "url": "https://github.com/Brickkkkkk/DChat-Lite",
-            "commit": "8ea40923497f0daa467695cc0a400de25170e08a"
+            "commit": "ca6bc1c64836c7a244da93e13c773f6791518e1b"
           }
         }
       ]
