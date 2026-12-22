@@ -1,23 +1,25 @@
 {
   "format": 1,
-  "title": "DChat Lite",
+  "title": "DeepChat",
   "plugins": [
     {
       "name": "dsh-plugin-dchat-lite",
-      "title": "DChat Lite · 双人私聊",
+      "title": "DeepChat · 双人私聊",
       "description": {
-        "zh": "在 DSH 侧边栏与使用 DSH、Codex 或 WorkBuddy 的好友文字私聊。默认 P2P，可自建离线信箱。支持 macOS arm64 和 Windows x64。",
-        "en": "Chat one-to-one in the DSH sidebar with a friend using DSH, Codex or WorkBuddy. P2P by default with an optional private mailbox. Supports macOS arm64 and Windows x64."
+        "zh": "在 DSH 侧边栏与使用 DSH、Codex 或 WorkBuddy 的好友文字私聊。默认 P2P，离线时本机加密待发，重连自动发送。支持 macOS arm64 和 Windows x64。",
+        "en": "Chat one-to-one in the DSH sidebar with a friend using DSH, Codex or WorkBuddy. P2P with a locally encrypted queue and automatic delivery on reconnect. Supports macOS arm64 and Windows x64."
       },
       "author": "Brickkkkkk",
-      "homepage": "https://github.com/Brickkkkkk/DChat-Lite",
+      "homepage": "https://github.com/Brickkkkkk/DeepChat",
       "repository": {
-        "url": "https://github.com/Brickkkkkk/DChat-Lite"
+        "url": "https://github.com/Brickkkkkk/DeepChat"
       },
       "metadata": {
         "keywords": [
+          "DeepChat",
           "DChat Lite",
           "dchat-lite",
+          "离线发送",
           "双人私聊",
           "私聊",
           "聊天",
@@ -32,12 +34,12 @@
       },
       "versions": [
         {
-          "version": "0.2.0",
-          "publishTimestamp": 1797926578,
+          "version": "0.3.0",
+          "publishTimestamp": 1797929429,
           "source": {
             "type": "git",
-            "url": "https://github.com/Brickkkkkk/DChat-Lite",
-            "commit": "ca6bc1c64836c7a244da93e13c773f6791518e1b"
+            "url": "https://github.com/Brickkkkkk/DeepChat",
+            "commit": "fb0726a541ecebc101a224e6c3e2cbc241e44f05"
           }
         }
       ]
