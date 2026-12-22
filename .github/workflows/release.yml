@@ -1,4 +1,4 @@
-name: Build and publish DChat Lite
+name: Build and publish DeepChat
 on:
   workflow_dispatch:
   push:
@@ -11,7 +11,7 @@ permissions:
 concurrency: dchat-release
 jobs:
   source:
-    if: github.ref == 'refs/heads/main' && github.repository == 'Brickkkkkk/DChat-Lite'
+    if: github.ref == 'refs/heads/main' && github.repository == 'Brickkkkkk/DeepChat'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -22,14 +22,14 @@ jobs:
       - id: source
         run: |
           set -euo pipefail
-          if test -f DChat-Lite-v0.2.0-source.zip; then
-            echo '5e13b75715c7a0a9141332ba00a8a4fc4f5315eefa7720d6d0ce0891bb7ececf  DChat-Lite-v0.2.0-source.zip' | sha256sum -c -
-            unzip -oq DChat-Lite-v0.2.0-source.zip
-            git rm DChat-Lite-v0.2.0-source.zip
+          if test -f DeepChat-v0.3.0-source.zip; then
+            echo 'bdc26bf232cb6458718e5f62092ed21cea0c59bfaf737c3f3dbc07b912ea6999  DeepChat-v0.3.0-source.zip' | sha256sum -c -
+            unzip -oq DeepChat-v0.3.0-source.zip
+            git rm DeepChat-v0.3.0-source.zip
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add -A
-            git commit -m 'Add optional invitation-only Cloud Run mailboxes and keep P2P as the default'
+            git commit -m 'Rename DChat Lite to DeepChat and queue encrypted messages locally for automatic P2P delivery'
             git push origin HEAD:main
           fi
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -73,7 +73,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'test-profile'
           $null = New-Item -ItemType Directory -Force (Join-Path $env:USERPROFILE '.workbuddy')
-          $name = 'DChat-Lite-WorkBuddy-Windows-x64'
+          $name = 'DeepChat-WorkBuddy-Windows-x64'
           $skillPath = 'plugins/dchat-lite/skills/dchat-lite'
           $folder = Join-Path $env:RUNNER_TEMP $name
           $null = New-Item -ItemType Directory -Force "$folder/$skillPath/bin"
@@ -130,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.2.0
+          tag=v0.3.0
           if git ls-remote --exit-code --tags origin refs/tags/$tag; then
             echo 'Existing release tag left untouched.' >&2
             exit 1
@@ -144,5 +144,5 @@ jobs:
           git commit -m "Index the installable DSH bundle for $tag"
           git tag "$tag"
           git push --atomic origin HEAD:main "refs/tags/$tag"
-          gh release create "$tag" --verify-tag --title "DChat Lite $tag" \
+          gh release create "$tag" --verify-tag --title "DeepChat $tag" \
             --notes-file RELEASE.md release/*.zip release/SHA256SUMS
