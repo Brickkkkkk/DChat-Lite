@@ -10,8 +10,32 @@ permissions:
 
 concurrency: dchat-release
 jobs:
+  source:
+    if: github.ref == 'refs/heads/main' && github.repository == 'Brickkkkkk/DChat-Lite'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: source
+        run: |
+          set -euo pipefail
+          if test -f DChat-Lite-v0.2.0-source.zip; then
+            echo '5e13b75715c7a0a9141332ba00a8a4fc4f5315eefa7720d6d0ce0891bb7ececf  DChat-Lite-v0.2.0-source.zip' | sha256sum -c -
+            unzip -oq DChat-Lite-v0.2.0-source.zip
+            git rm DChat-Lite-v0.2.0-source.zip
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -A
+            git commit -m 'Add optional invitation-only Cloud Run mailboxes and keep P2P as the default'
+            git push origin HEAD:main
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   native:
-    if: github.ref == 'refs/heads/main'
+    needs: source
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +49,11 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
+          ref: ${{ needs.source.outputs.commit }}
           persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
@@ -36,6 +64,7 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           cargo +stable build --locked --release
           cargo +stable test --locked --release
+          cargo +stable test --locked --release offline_pair -- --ignored
           python tests/smoke.py target/release/${{ matrix.file }}
       - name: Test WorkBuddy installation in an isolated Windows profile
         if: runner.os == 'Windows'
@@ -66,13 +95,23 @@ jobs:
           retention-days: 2
 
   release:
-    needs: native
+    needs: [source, native]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Check the optional mailbox and deployment plan without cloud credentials
+        run: |
+          node --check web/app.js
+          node --test cloud/tests/*.test.js
+          python3 -m unittest discover -s deploy
       - uses: actions/download-artifact@v4
         with:
           pattern: native-*
@@ -91,7 +130,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.1.0
+          tag=v0.2.0
           if git ls-remote --exit-code --tags origin refs/tags/$tag; then
             echo 'Existing release tag left untouched.' >&2
             exit 1
