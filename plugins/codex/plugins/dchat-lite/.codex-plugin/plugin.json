@@ -1,0 +1,19 @@
+{
+  "name": "dchat-lite",
+  "version": "0.1.0",
+  "description": "在电脑上打开双人私聊。另有可选的手机简报模式。",
+  "author": {"name": "DChat Lite"},
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "DChat Lite",
+    "shortDescription": "双人私聊和可选的 Codex 手机简报",
+    "longDescription": "启动本机私聊页，双方手动配对。插件工具不提供读写私信功能。在手机任务中可指定简报模式，精简操作说明和结果。",
+    "category": "Productivity",
+    "defaultPrompt": ["打开 DChat Lite 私聊", "用手机简报模式处理下一项任务"],
+    "brandColor": "#125954",
+    "composerIcon": "./assets/mark.svg",
+    "logo": "./assets/mark.svg"
+  }
+}

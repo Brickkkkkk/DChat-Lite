@@ -1,0 +1,13 @@
+{
+  "name": "dchat-local",
+  "description": "DChat 本地插件",
+  "owner": {"name": "DChat Lite"},
+  "plugins": [
+    {
+      "name": "dchat-lite",
+      "version": "0.1.0",
+      "source": "./plugins/dchat-lite",
+      "description": "双人私聊，双方手动配对。"
+    }
+  ]
+}

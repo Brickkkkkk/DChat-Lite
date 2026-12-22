@@ -1,0 +1,56 @@
+"""Test an unpaired launcher using only a temporary profile and local HTTP."""
+import json, os, socket, subprocess, sys, tempfile, time
+from http.client import HTTPConnection
+from pathlib import Path
+
+exe = Path(sys.argv[1]).resolve()
+port = 17643
+url = f'http://127.0.0.1:{port}'
+def http(path, headers=None, body=None):
+    conn = HTTPConnection("127.0.0.1", port, timeout=4)
+    try:
+        conn.request("GET" if body is None else "POST", path, body, headers or {})
+        response = conn.getresponse()
+        return response.status, response.read()
+    finally:
+        conn.close()
+
+def call(method, params):
+    req = {'jsonrpc':'2.0','id':1, 'method':method, 'params':params}
+    p.stdin.write(json.dumps(req)+'\n')
+    p.stdin.flush()
+    return json.loads(p.stdout.readline())
+
+with socket.socket() as probe:
+    assert probe.connect_ex(("127.0.0.1", port)) != 0, "Existing DChat instance detected"
+with tempfile.TemporaryDirectory() as work:
+    env = dict(os.environ, HOME=work, LOCALAPPDATA=work)
+    env.pop("DCHAT_HUB_URL",None)
+    p = subprocess.Popen([str(exe),"mcp"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,env=env)
+    try:
+        assert call("initialize",{"protocolVersion":"2025-06-18"})["result"]["protocolVersion"]=="2025-06-18"
+        assert [t["name"] for t in call("tools/list",{})["result"]["tools"]]==["dchat_open"]
+        assert "error" in call("tools/call",{"name":"dchat_open","arguments":{"text":"test"}})
+        assert call("resources/list",{})["result"]["resources"]==[]
+        res=call("tools/call",{"name":"dchat_open","arguments":{}})
+        assert res["result"]["content"]==[{"text":"[打开私聊]("+url+"/)","type":"text"}],res
+        assert subprocess.check_output([str(exe),'start'],env=env,text=True).strip()==url+'/'
+        for path in ("/","/app.js","/style.css"):assert http(path)[0]==200
+        h={"X-DChat":"1"}
+        assert http("/api/state")[0]==403
+        assert http("/api/state",dict(h, Origin="https://example.invalid"))[0]==403
+        data=json.loads(http("/api/state",h)[1])
+        assert data["peer"] is None and len(data["me"])==64 and not data["messages"]
+        assert http("/api/state",dict(h,**{"X-DChat-Revision":data["revision"]}))[0]==204
+        h.update({"Origin":url, "Content-Type":"application/json"})
+        assert http("/api/pair",h,json.dumps({"peer":data["me"]}))[0]==400
+        assert http("/api/clear",h,"{}")[0]==200
+        assert http("/api/stop",h,"{}")[0]==403
+        print("MCP, static page, shared service, loopback API, cache and lifecycle checks OK")
+    finally:
+        p.stdin.close()
+        p.wait(3)
+        if (Path(work)/'.dchat-lite/control').exists():
+            subprocess.run([str(exe),"stop"],env=env,check=True)
+            time.sleep(.4)
+            with socket.socket() as s:assert s.connect_ex(("127.0.0.1",port))!=0

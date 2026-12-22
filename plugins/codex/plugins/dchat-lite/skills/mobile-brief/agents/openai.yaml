@@ -1,0 +1,4 @@
+interface:
+  display_name: "手机简报"
+  short_description: "当前任务只按需读取，完成后优先用三行以内交代结果和验证"
+  default_prompt: "请用 $mobile-brief 处理这个任务，按需读取并简短回复。"

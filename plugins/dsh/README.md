@@ -1,0 +1,34 @@
+# DChat Lite · DeepSeek Harness
+
+在本机 DSH 侧边栏打开双人文字私聊。双方各安装一份，互换设备码，在线时收发消息。插件按需启动本地程序，没有为 AI 注册读写私信的工具。
+
+## 从 ZIP 安装
+
+1. 先启动一次桌面版 DeepSeek Harness 初始化配置，然后完全退出。
+2. 在 [GitHub Releases](https://github.com/Brickkkkkk/DChat-Lite/releases) 下载与系统匹配的 **DSH** 安装包。如果已经拿到本地 ZIP 文件，可直接使用。请把整个 ZIP 解压至固定位置，并保留解压目录。
+3. Apple 芯片 Mac 运行 `Install.command`，Windows x64 运行 `Install-Windows.cmd`（需可用的 DSH CLI）。插件安装脚本只使用解压后的本地文件。重启 DSH，在左侧导航选择 **DChat Lite**。
+4. 各自在自己的私聊页面复制设备码，通过已核对身份的渠道互换，然后分别粘贴对方的码。请在私聊面板输入消息，避免发到 AI 提示框。若内嵌页受限，可点“在浏览器打开”，或在本机访问 `http://127.0.0.1:17643/`。
+
+同一台设备上的适配客户端会共用本地服务。关闭面板不会停止服务。共享电脑的其他进程、浏览器操作工具及屏幕共享可能看到私聊，请留意端侧权限。Lite 与旧版 DChat 分开配对，彼此不互通。
+
+## 从仓库开发或用命令安装
+
+仓库根目录是完整的 DSH 插件包，包含 `package.json`、`index.js`、`client.js`、`cordis.patch.yml` 和 `locale/`。`plugins/dsh/` 仅存放面向 ZIP 的安装说明与脚本。发布标签含预编译程序。若在开发分支中缺少原生程序，请构建并将当前平台程序放入根目录的 `bin/dchat-lite`（macOS）或 `bin/dchat-lite.exe`（Windows）。发布 ZIP 已包含对应程序，使用 ZIP 即可跳过手工构建。
+
+进入包含 `package.json` 和 `bin/` 的仓库根目录或解压目录，选择适用命令。
+
+**macOS**
+
+```sh
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add "$PWD"
+```
+
+**Windows PowerShell**
+
+```powershell
+dsh plugin --profile desktop add $PWD.Path
+```
+
+## 退出和卸载
+
+在插件根目录运行 `./bin/dchat-lite stop`（macOS）或 `.\bin\dchat-lite.exe stop`（Windows）停止共享服务，其他客户端也会断开。可在 DSH 插件管理器移除 `dsh-plugin-dchat-lite`，或运行 `dsh plugin --profile desktop remove dsh-plugin-dchat-lite`。卸载插件不会自动清除本机配对。

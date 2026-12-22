@@ -1,0 +1,12 @@
+{
+  "name": "dchat-local",
+  "interface": {"displayName": "DChat 本地插件"},
+  "plugins": [
+    {
+      "name": "dchat-lite",
+      "source": {"source": "local", "path": "./plugins/dchat-lite"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Productivity"
+    }
+  ]
+}

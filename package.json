@@ -1,0 +1,48 @@
+{
+  "name": "dsh-plugin-dchat-lite",
+  "version": "0.1.0",
+  "description": "A DeepSeek Harness sidebar for one-to-one text chat between two paired devices. Both devices must be online.",
+  "author": "Brickkkkkk",
+  "homepage": "https://github.com/Brickkkkkk/DChat-Lite#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Brickkkkkk/DChat-Lite.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Brickkkkkk/DChat-Lite/issues"
+  },
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-ui-slots"]
+    }
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "bin/dchat-lite",
+    "bin/dchat-lite.exe",
+    "README.md",
+    "USAGE.md"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js"
+  },
+  "keywords": [
+    "dsh-plugin", "deepseek-harness", "dsh", "dchat-lite", "sidebar", "chat",
+    "codex", "workbuddy", "私聊", "聊天", "private-chat", "p2p", "iroh", "双人私聊", "侧边栏", "点对点"
+  ]
+}

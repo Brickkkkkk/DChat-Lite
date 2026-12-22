@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "dchat-lite": {
+      "type": "stdio",
+      "command": "${CODEBUDDY_PLUGIN_ROOT}/skills/dchat-lite/bin/dchat-lite.exe",
+      "args": ["mcp"],
+      "cwd": "${CODEBUDDY_PLUGIN_ROOT}"
+    }
+  }
+}

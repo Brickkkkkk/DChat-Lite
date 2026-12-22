@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "dchat-lite": {
+      "command": "./bin/dchat-lite",
+      "cwd": ".",
+      "args": ["mcp"],
+      "enabled_tools": ["dchat_open"]
+    }
+  }
+}

@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>DChat Lite</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mark" viewBox="0 0 32 32">
+      <path d="M10 20H6V9a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v1"/>
+      <path d="M11 15a3 3 0 0 1 3-3h9a3 3 0 0 1 3 3v11l-5-3h-7a3 3 0 0 1-3-3z"/>
+    </symbol>
+    <symbol id="hide" viewBox="0 0 24 24">
+      <path d="m3 3 18 18M9.8 5.3A11 11 0 0 1 12 5c6.5 0 10 7 10 7s-.9 1.9-2.8 3.8M6.1 6.8C3.4 8.8 2 12 2 12s3.5 7 10 7a11 11 0 0 0 5.5-1.6M10 10a2.9 2.9 0 0 0 4 4"/>
+    </symbol>
+    <symbol id="more" viewBox="0 0 24 24">
+      <circle cx="5" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="19" cy="12" r=".9"/>
+    </symbol>
+    <symbol id="copy" viewBox="0 0 24 24">
+      <rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/>
+    </symbol>
+    <symbol id="arrow" viewBox="0 0 24 24">
+      <path d="M12 20V4m-7 7 7-7 7 7"/>
+    </symbol>
+    <symbol id="close" viewBox="0 0 24 24">
+      <path d="M6 6l12 12M6 18 18 6"/>
+    </symbol>
+  </svg>
+
+  <main id="app">
+    <header>
+      <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg></div>
+      <div class="heading">
+        <h1 id="title">DChat Lite</h1>
+        <p id="connection" role="status">正在连接本机服务…</p>
+      </div>
+      <button type="button" id="cover" class="icon" title="遮住页面 (Esc)" aria-label="遮住页面">
+        <svg aria-hidden="true"><use href="#hide"/></svg>
+      </button>
+      <button type="button" id="options" class="icon" title="聊天设置" aria-label="聊天设置" hidden>
+        <svg aria-hidden="true"><use href="#more"/></svg>
+      </button>
+    </header>
+
+    <section id="startup" class="center">
+      <p id="startupText">正在准备私聊…</p>
+      <button type="button" id="retry" class="link" hidden>重新连接</button>
+    </section>
+
+    <section id="setup" class="scroll" hidden>
+      <form id="pairForm" autocomplete="off">
+        <h2>交换设备码</h2>
+        <p class="intro">把你的码发给对方，再填入对方的码。双方都确认后就能聊天。</p>
+        <div class="line">
+          <label for="mine">我的设备码</label>
+          <button class="link" type="button" data-copy="mine">
+            <svg aria-hidden="true"><use href="#copy"/></svg>复制
+          </button>
+        </div>
+        <output id="mine" class="code" tabindex="0"></output>
+        <label for="theirs">对方的设备码</label>
+        <textarea id="theirs" rows="3" placeholder="粘贴对方的 64 位设备码" spellcheck="false" autocapitalize="none" autocorrect="off" required></textarea>
+        <p role="alert" id="pairError" class="error" hidden></p>
+        <button id="pair" class="primary" type="submit" disabled>确认配对</button>
+        <p class="fine">各插件共用此配对。最近 100 条消息只存在内存中，服务停止后清空。配对后通过 iroh 网络发现对方，必要时使用中继。</p>
+      </form>
+    </section>
+
+    <section id="chat" hidden>
+      <div id="history" class="scroll">
+        <div id="empty" class="center">
+          <svg aria-hidden="true"><use href="#mark"/></svg>
+          <h2 id="emptyTitle"></h2>
+          <p id="emptyHint"></p>
+          <button type="button" id="showCode" class="link">查看我的设备码</button>
+        </div>
+        <ol id="messages" aria-label="聊天记录"></ol>
+      </div>
+      <div class="compose">
+        <button type="button" id="jump" hidden>查看新消息 ↓</button>
+        <p id="sendError" class="error" role="alert" hidden></p>
+        <form id="sendForm" autocomplete="off">
+          <textarea id="draft" rows="1" placeholder="写消息…" aria-label="消息" spellcheck="false" autocorrect="off" autocapitalize="none"></textarea>
+          <button type="submit" id="send" title="发送 (Enter)" aria-label="发送" disabled>
+            <svg aria-hidden="true"><use href="#arrow"/></svg>
+          </button>
+        </form>
+      </div>
+    </section>
+    <div id="toast" role="status" hidden></div>
+  </main>
+
+  <dialog id="settings" aria-labelledby="settingsTitle">
+    <div class="line">
+      <h2 id="settingsTitle">聊天设置</h2>
+      <button type="button" class="icon" id="dismiss" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <div id="details">
+      <div class="line">
+        <span>我的设备码</span>
+        <button type="button" class="link" data-copy="myCode"><svg aria-hidden="true"><use href="#copy"/></svg>复制</button>
+      </div>
+      <output id="myCode" class="code" tabindex="0"></output>
+      <span>对方的设备码</span>
+      <output id="peerCode" class="code" tabindex="0"></output>
+      <p class="fine">消息不自动提交给 AI。允许 AI 读取此标签页或电脑屏幕时，聊天内容可能可见。</p>
+      <button type="button" class="action" id="clear">清空本机聊天记录</button>
+      <button type="button" class="action danger" id="unpair">解除配对</button>
+    </div>
+    <div id="confirm" hidden>
+      <p id="confirmText"></p>
+      <button type="button" class="primary danger" id="proceed"></button>
+      <button type="button" class="action" id="cancel">取消</button>
+    </div>
+    <p id="actionError" class="error" role="alert" hidden></p>
+  </dialog>
+
+  <section id="covered" class="center" hidden>
+    <svg aria-hidden="true"><use href="#hide"/></svg>
+    <button id="restore" type="button" class="link">恢复显示</button>
+  </section>
+</body>
+</html>

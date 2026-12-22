@@ -1,0 +1,10 @@
+/target/
+/release/*.zip
+/release/*.tgz
+.DS_Store
+*.log
+.env
+.env.*
+.dchat-lite/
+node_modules/
+__pycache__/
