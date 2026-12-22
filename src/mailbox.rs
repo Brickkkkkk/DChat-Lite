@@ -1,0 +1,228 @@
+//! Optional Cloud Run transport. Nothing here is initialized in P2P-only mode.
+use crate::capsule;
+use anyhow::{bail, ensure, Context, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use iroh::{PublicKey, SecretKey};
+use reqwest::{redirect, Client};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::time::Duration;
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Invitation {
+    pub url: String,
+    token: String,
+}
+fn origin(url: &str) -> bool {
+    #[cfg(test)]
+    if let Some(port) = url.strip_prefix("http://127.0.0.1:") {
+        return port.parse::<u16>().is_ok_and(|p| p > 0);
+    }
+    let Some(name) = url
+        .strip_prefix("https://")
+        .and_then(|s| s.strip_suffix(".run.app"))
+    else {
+        return false;
+    };
+    url.len() <= 260
+        && name.split('.').all(|s| {
+            (1..=63).contains(&s.len())
+                && !s.starts_with('-')
+                && !s.ends_with('-')
+                && s.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        })
+}
+
+pub fn invitation(text: &str) -> Option<Invitation> {
+    let encoded = text.trim().strip_prefix("dchat-invite-v1.")?;
+    if encoded.len() > 1024 {
+        return None;
+    }
+    let invite: Invitation = serde_json::from_slice(&B64.decode(encoded).ok()?).ok()?;
+    let parts: Vec<_> = invite.token.split('.').collect();
+    (origin(&invite.url)
+        && parts.len() == 3
+        && parts[0].len() == 10
+        && parts[0].bytes().all(|c| c.is_ascii_digit())
+        && parts[1].len() == 32
+        && parts[2].len() == 64
+        && parts[1..]
+            .iter()
+            .all(|s| s.bytes().all(|c| c.is_ascii_hexdigit())))
+    .then_some(invite)
+}
+
+#[derive(Clone)]
+pub struct Mailbox {
+    pub url: String,
+    client: Client,
+}
+#[derive(Deserialize)]
+pub struct Packet {
+    pub id: Uuid,
+    packet: String,
+}
+
+impl Packet {
+    pub fn open(&self, sk: &SecretKey, peer: &PublicKey) -> Result<(u64, String)> {
+        let (at, text) =
+            capsule::open_offline_capsule(sk, peer, &self.id, &B64.decode(&self.packet)?)?;
+        let now = crate::chat::now();
+        ensure!(
+            at <= now + 120_000 && now.saturating_sub(at) <= 86_400_000,
+            "时间不符"
+        );
+        Ok((at, text))
+    }
+}
+impl Mailbox {
+    pub fn new(url: String) -> Result<Self> {
+        ensure!(origin(&url), "请核对 Cloud Run 服务地址");
+        if rustls::crypto::CryptoProvider::get_default().is_none() {
+            let _ = iroh_relay::tls::default_provider()
+                .as_ref()
+                .clone()
+                .install_default();
+        }
+        let client = Client::builder()
+            .timeout(Duration::from_secs(8))
+            .redirect(redirect::Policy::none())
+            .https_only(!cfg!(test))
+            .build()
+            .context("无法启动安全连接")?;
+        Ok(Self { url, client })
+    }
+
+    async fn request(&self, sk: &SecretKey, action: &str, body: Value) -> Result<Value> {
+        let device = hex::encode(sk.public().as_bytes());
+        let ts = crate::chat::now() / 1000;
+        let nonce = Uuid::new_v4().simple().to_string();
+        let payload = B64.encode(serde_json::to_vec(&body)?);
+        let proof = sk.sign(
+            format!("dchat-lite-v1\n{action}\n{device}\n{ts}\n{nonce}\n{payload}").as_bytes(),
+        );
+        let mut response=self.client.post(format!("{}/v1/{action}",self.url)).json(&json!({
+            "device":device,"ts":ts,"nonce":nonce,"payload":payload,"signature":hex::encode(proof.to_bytes())
+        })).send().await.context("无法连接私有信箱，请检查网络后重试")?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.context("信箱响应中断")? {
+            ensure!(bytes.len() + chunk.len() <= 131072, "信箱响应过大");
+            bytes.extend_from_slice(&chunk);
+        }
+        let data: Value =
+            serde_json::from_slice(&bytes).context("信箱响应无效，请核对地址和服务状态")?;
+        if response.status() != 200 || !data.is_object() || data.get("error").is_some() {
+            bail!(
+                "{}",
+                match data["error"].as_str().unwrap_or_default() {
+                    "not_enrolled" => "本机未登记，请断开后用新邀请加入",
+                    "peer_not_enrolled" => "对方还没加入同一个信箱",
+                    "invite_used" | "invalid_invite" => "邀请无效、已用或过期，请重新生成",
+                    "device_limit" => "信箱已达设备上限",
+                    "rate_limit" => "请求过多，请稍后再试",
+                    "daily_limit" => "信箱今日额度已用完",
+                    "stale_request" => "请校准本机时间",
+                    "paused" => "信箱已暂停",
+                    _ => "信箱请求失败，请核对地址和服务状态",
+                }
+            )
+        }
+        Ok(data)
+    }
+
+    pub async fn enroll(&self, sk: &SecretKey, invite: Invitation) -> Result<()> {
+        ensure!(self.url == invite.url, "信箱地址不符");
+        let (public, sig) = capsule::signed_box(sk);
+        self.request(
+            sk,
+            "enroll",
+            json!({"invite":invite.token,"box":public,"keySig":sig}),
+        )
+        .await?;
+        Ok(())
+    }
+    pub async fn leave(&self, sk: &SecretKey) -> Result<()> {
+        self.request(sk, "leave", json!({})).await?;
+        Ok(())
+    }
+    pub async fn prepare(
+        &self,
+        sk: &SecretKey,
+        peer: &PublicKey,
+        id: &Uuid,
+        at: u64,
+        text: &str,
+    ) -> Result<String> {
+        let data = self
+            .request(sk, "key", json!({"peer":hex::encode(peer.as_bytes())}))
+            .await?;
+        let binding = (
+            data["box"].as_str().context("缺少公钥")?,
+            data["keySig"].as_str().context("缺少签名")?,
+        );
+        Ok(B64.encode(
+            capsule::seal_offline_capsule(sk, peer, binding, id, at, text)
+                .context("对方信箱密钥校验失败，已停止发送")?,
+        ))
+    }
+    pub async fn queue(
+        &self,
+        sk: &SecretKey,
+        peer: &PublicKey,
+        id: &Uuid,
+        packet: String,
+    ) -> Result<()> {
+        self.request(
+            sk,
+            "send",
+            json!({"peer":hex::encode(peer.as_bytes()),"id":id,"packet":packet}),
+        )
+        .await?;
+        Ok(())
+    }
+    pub async fn poll(&self, sk: &SecretKey, peer: &PublicKey) -> Result<Vec<Packet>> {
+        let data = self
+            .request(sk, "poll", json!({"peer":hex::encode(peer.as_bytes())}))
+            .await?;
+        let items: Vec<Packet> =
+            serde_json::from_value(data["messages"].clone()).context("信箱格式错误")?;
+        ensure!(items.len() <= 10, "信箱响应过大");
+        Ok(items)
+    }
+    pub async fn ack(&self, sk: &SecretKey, peer: &PublicKey, ids: &[Uuid]) -> Result<()> {
+        self.request(
+            sk,
+            "ack",
+            json!({"peer":hex::encode(peer.as_bytes()),"ids":ids}),
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restrict_invitation_hosts() {
+        for bad in [
+            "http://x.run.app",
+            "https://run.app",
+            "https://evil.com/x.run.app",
+            "https://a.run.app:443",
+            "https://user@x.run.app",
+            "https://bad\\host.run.app",
+            "https://bad.run.app/",
+            "https://127.0.0.1",
+            "https://-bad.run.app",
+        ] {
+            assert!(!origin(bad), "{bad}");
+        }
+        assert!(origin("https://example-123.asia-northeast1.run.app"));
+        assert!(!origin("https://a.run.app.example.com"));
+        assert!(invitation("dchat-invite-v1.not-a-token").is_none());
+    }
+}

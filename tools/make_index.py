@@ -16,8 +16,8 @@ def make_index(commit: str, timestamp: int) -> dict:
         "name": "dsh-plugin-dchat-lite",
         "title": "DChat Lite · 双人私聊",
         "description": {
-            "zh": "在 DSH 侧边栏与使用 DSH、Codex 或 WorkBuddy 的好友文字私聊。支持 macOS arm64 和 Windows x64。",
-            "en": "Chat one-to-one in the DSH sidebar with a friend using DSH, Codex or WorkBuddy. Supports macOS arm64 and Windows x64.",
+            "zh": "在 DSH 侧边栏与使用 DSH、Codex 或 WorkBuddy 的好友文字私聊。默认 P2P，可自建离线信箱。支持 macOS arm64 和 Windows x64。",
+            "en": "Chat one-to-one in the DSH sidebar with a friend using DSH, Codex or WorkBuddy. P2P by default with an optional private mailbox. Supports macOS arm64 and Windows x64.",
         },
         "author": "Brickkkkkk",
         "homepage": REPOSITORY,
@@ -25,12 +25,12 @@ def make_index(commit: str, timestamp: int) -> dict:
         "metadata": {
             "keywords": [
                 "DChat Lite", "dchat-lite", "双人私聊", "私聊", "聊天", "chat",
-                "DSH", "DeepSeek Harness", "Codex", "WorkBuddy",
+                "DSH", "P2P", "离线信箱", "DeepSeek Harness", "Codex", "WorkBuddy",
             ]
         },
         "versions": [
             {
-                "version": "0.1.0",
+                "version": "0.2.0",
                 "publishTimestamp": timestamp,
                 "source": {"type": "git", "url": REPOSITORY, "commit": commit},
             }

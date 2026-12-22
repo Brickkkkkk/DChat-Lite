@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DChat Lite · Private chat",
-    "description": "Chat one-to-one with DSH, Codex or WorkBuddy users in the DeepSeek Harness sidebar. Exchange device codes to pair and chat while both devices are online. The plugin does not forward messages to AI conversations."
+    "description": "Chat one-to-one with DSH, Codex or WorkBuddy users in the DeepSeek Harness sidebar. Exchange device codes to pair and chat via P2P, with an optional self-hosted offline mailbox. The plugin does not forward messages to AI conversations."
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "dchat-lite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "在电脑上打开双人私聊。另有可选的手机简报模式。",
   "author": {"name": "DChat Lite"},
   "skills": "./skills/",

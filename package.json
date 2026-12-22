@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-dchat-lite",
-  "version": "0.1.0",
-  "description": "A DeepSeek Harness sidebar for one-to-one text chat between two paired devices. Both devices must be online.",
+  "version": "0.2.0",
+  "description": "A DeepSeek Harness sidebar for one-to-one text chat between two paired devices. P2P by default with an optional self-hosted offline mailbox.",
   "author": "Brickkkkkk",
   "homepage": "https://github.com/Brickkkkkk/DChat-Lite#readme",
   "repository": {

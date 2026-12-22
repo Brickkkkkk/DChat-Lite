@@ -44,6 +44,12 @@ with tempfile.TemporaryDirectory() as work:
         assert http("/api/state",dict(h,**{"X-DChat-Revision":data["revision"]}))[0]==204
         h.update({"Origin":url, "Content-Type":"application/json"})
         assert http("/api/pair",h,json.dumps({"peer":data["me"]}))[0]==400
+        assert data["cloud"]["url"] is None and not data["cloud"]["busy"]
+        assert http("/api/cloud/join", h, json.dumps({"invite":"invalid"}))[0]==400
+        assert http("/api/cloud/leave", h,"{}")[0]==400
+        assert http("/api/cloud/poll", h,"{}")[0]==400
+        assert http("/api/cloud/join", dict(h, Origin="https://example.invalid"), "{}")[0]==403
+        assert not (Path(work)/'.dchat-lite/mailbox').exists()
         assert http("/api/clear",h,"{}")[0]==200
         assert http("/api/stop",h,"{}")[0]==403
         print("MCP, static page, shared service, loopback API, cache and lifecycle checks OK")

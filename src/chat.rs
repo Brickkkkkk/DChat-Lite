@@ -1,5 +1,6 @@
 //! One contact, one bounded in-memory conversation. No agent or filesystem commands.
-use anyhow::{bail, ensure, Context, Result};
+mod offline;
+use anyhow::{ensure, Context, Result};
 use iroh::{
     endpoint::{presets, Connection},
     Endpoint, PublicKey, SecretKey,
@@ -40,6 +41,8 @@ struct Wire {
     text: String,
 }
 struct Room {
+    cloud: offline::Cloud,
+    received: VecDeque<String>,
     peer: Option<PublicKey>,
     connection: Option<Connection>,
     messages: VecDeque<Message>,
@@ -53,6 +56,24 @@ impl Room {
         self.messages.push_back(m);
         self.revision += 1;
     }
+    fn receive(&mut self, id: String, text: String, at: u64) {
+        // P2P may have succeeded even when its receipt was lost. A second
+        // copy from the mailbox must not appear as a new message.
+        if self.received.contains(&id) {
+            return;
+        }
+        if self.received.len() >= 1024 {
+            self.received.pop_front();
+        }
+        self.received.push_back(id.clone());
+        self.push(Message {
+            id,
+            mine: false,
+            text,
+            at,
+            status: "delivered",
+        });
+    }
     fn live(&self) -> Option<&Connection> {
         self.connection
             .as_ref()
@@ -65,7 +86,7 @@ impl Room {
         }
     }
 }
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
@@ -126,10 +147,13 @@ impl Chat {
             None
         };
         let (change, _) = watch::channel(peer);
+        let cloud = offline::Cloud::load(&dir);
         Ok(Arc::new(Self {
             dir,
             secret,
             room: Mutex::new(Room {
+                cloud,
+                received: VecDeque::new(),
                 peer,
                 connection: None,
                 messages: VecDeque::new(),
@@ -151,7 +175,7 @@ impl Chat {
         }
         Some(json!({
             "me":code(&self.secret.public()),"peer":r.peer.as_ref().map(code),
-            "online":r.live().is_some(),"messages":r.messages,"revision":tag
+            "cloud":r.cloud.view(),"online":r.live().is_some(),"messages":r.messages,"revision":tag
         }))
     }
     pub fn pair(&self, raw: &str) -> Result<()> {
@@ -161,6 +185,7 @@ impl Chat {
         ensure!(r.peer.is_none(), "已有绑定，请先刷新并确认");
         private_file(&self.dir.join("peer"), code(&pk).as_bytes()).context("无法保存配对信息")?;
         r.peer = Some(pk);
+        r.cloud.contact_changed();
         r.revision += 1;
         self.change.send_replace(Some(pk));
         Ok(())
@@ -174,7 +199,9 @@ impl Chat {
         fs::remove_file(self.dir.join("peer")).context("无法删除本机配对")?;
         r.drop_connection();
         r.messages.clear();
+        r.received.clear();
         r.peer = None;
+        r.cloud.contact_changed();
         r.revision += 1;
         self.change.send_replace(None);
         Ok(())
@@ -190,13 +217,19 @@ impl Chat {
             id: Uuid::new_v4().to_string(),
             text,
         };
-        let conn = {
+        let at = now();
+        let (conn, fallback) = {
             let mut r = self.room.lock().unwrap();
             ensure!(
                 r.peer.as_ref().map(code).as_deref() == Some(peer),
                 "绑定已变更，请刷新"
             );
-            let conn = r.live().context("对方尚未连接，请稍后发送")?.clone();
+            let conn = r.live().cloned();
+            let fallback = r.cloud.snapshot();
+            ensure!(
+                conn.is_some() || fallback.is_some(),
+                "对方尚未连接，请稍后发送"
+            );
             ensure!(
                 r.messages.iter().filter(|m| m.status == "sending").count() < 4,
                 "请等上一条消息确认"
@@ -205,22 +238,31 @@ impl Chat {
                 id: wire.id.clone(),
                 mine: true,
                 text: wire.text.clone(),
-                at: now(),
+                at,
                 status: "sending",
             });
-            conn
+            (conn, fallback)
         };
-        let result = timeout(DEADLINE, send_wire(&conn, &wire)).await;
-        let delivered = matches!(result, Ok(Ok(())));
+        let direct = if let Some(conn) = conn {
+            matches!(timeout(DEADLINE, send_wire(&conn, &wire)).await, Ok(Ok(())))
+        } else {
+            false
+        };
+        let result = if direct {
+            Ok("delivered")
+        } else if let Some((mailbox, epoch)) = fallback {
+            self.queue(mailbox, epoch, peer, &wire, at)
+                .await
+                .map(|_| "queued")
+        } else {
+            Err(anyhow::anyhow!("未收到送达确认，消息可能已送达"))
+        };
         let mut r = self.room.lock().unwrap();
         if let Some(m) = r.messages.iter_mut().find(|m| m.mine && m.id == wire.id) {
-            m.status = if delivered { "delivered" } else { "failed" };
+            m.status = result.as_ref().copied().unwrap_or("failed");
             r.revision += 1;
         }
-        if !delivered {
-            bail!("未收到送达确认，消息可能已送达")
-        }
-        Ok(())
+        result.map(|_| ())
     }
     pub async fn network(self: Shared) {
         let mut change = self.change.subscribe();
@@ -332,15 +374,7 @@ impl Chat {
                             && r.live().map(Connection::stable_id) == Some(c.stable_id()),
                         "pair changed"
                     );
-                    if !r.messages.iter().any(|m| !m.mine && m.id == wire.id) {
-                        r.push(Message {
-                            id: wire.id.clone(),
-                            mine: false,
-                            text: wire.text,
-                            at: now(),
-                            status: "delivered",
-                        });
-                    }
+                    r.receive(wire.id.clone(), wire.text, now());
                 }
                 tx.write_all(wire.id.as_bytes()).await?;
                 tx.finish()?;
@@ -365,7 +399,7 @@ mod tests {
     use super::*;
     use iroh::EndpointAddr;
     use std::net::{Ipv4Addr, SocketAddr};
-    fn fresh() -> Shared {
+    pub(super) fn fresh() -> Shared {
         Chat::open(std::env::temp_dir().join(format!("dchat-test-{}", Uuid::new_v4()))).unwrap()
     }
     async fn bind(chat: &Chat) -> Endpoint {
@@ -464,3 +498,6 @@ mod tests {
         .expect("timed out");
     }
 }
+
+#[cfg(test)]
+mod integration;

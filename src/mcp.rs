@@ -15,7 +15,7 @@ fn handle(req: &Value) -> Option<Value> {
                 Some(v @ ("2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25")) => v,
                 _ => "2025-11-25",
             };
-            json!({"protocolVersion":version,"serverInfo":{"name":"dchat-lite","version":"0.1.0"},"capabilities":{"tools":{}}})
+            json!({"protocolVersion":version,"serverInfo":{"name":"dchat-lite","version":"0.2.0"},"capabilities":{"tools":{}}})
         }
         "ping" => json!({}),
         "tools/list" => {

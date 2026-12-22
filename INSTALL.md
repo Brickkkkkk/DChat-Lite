@@ -1,4 +1,4 @@
-# 安装 DChat Lite v0.1.0
+# 安装 DChat Lite v0.2.0
 
 只为用户要求的客户端安装一种入口。确认操作系统、CPU 和宿主。无法判断宿主时先询问用户。WorkBuddy 使用本地技能，Codex 使用插件市场，DSH 使用桌面侧栏插件。首次安装 DSH 或 WorkBuddy 前请让对应桌面应用先初始化一次。安装 DSH 时需完全退出桌面程序，勿强制结束用户的工作。
 
@@ -7,7 +7,7 @@
 在新的临时工作目录中运行下列命令。脚本从固定版本的 GitHub Release 下载对应 ZIP，按该版本的 `release/SHA256SUMS` 校验后再安装。无需管理员权限。安装过程中不要更改系统安全设置，遇到校验失败、签名策略拦截或现有版本冲突时停止并说明原因。
 
 ```sh
-git clone --depth 1 --branch v0.1.0 https://github.com/Brickkkkkk/DChat-Lite.git
+git clone --depth 1 --branch v0.2.0 https://github.com/Brickkkkkk/DChat-Lite.git
 cd DChat-Lite
 ```
 
@@ -22,9 +22,13 @@ cd DChat-Lite
 
 确认安装时，Codex 可检查 `codex plugin list` 中的 `dchat-lite@dchat-local`，DSH 检查 desktop 配置中是否登记 `dsh-plugin-dchat-lite`。WorkBuddy 检查 `%USERPROFILE%\.workbuddy\skills\dchat-lite` 下的 `SKILL.md` 和 `bin\dchat-lite.exe`。文件就位不代表桌面端已加载。结束后简短报告结果和重启入口即可。不要读取设备身份、打开私聊页面、获取设备码、代为配对或收发消息。
 
+## 从 0.1.0 升级
+
+先保存需要的消息并关闭所有私聊窗口。共享服务退出会清空本机内存消息。用旧包内程序的 `stop` 命令完全停止旧版，再按下方卸载说明移除旧入口。Codex 同时移除原本的本地市场，WorkBuddy 可将旧技能目录移出扫描路径做备份。保留 `.dchat-lite`，安装新版并重启宿主即可沿用设备码和配对。若同一台电脑有多个入口，请一起升级，避免旧版先启动。安装本身不会启用云资源，按需参考[自建说明](DEPLOY.md)。
+
 ## 手动安装
 
-从 [v0.1.0](https://github.com/Brickkkkkk/DChat-Lite/releases/tag/v0.1.0) 下载适用的 ZIP，用 macOS 的 `shasum -a 256` 或 Windows 的 `Get-FileHash -Algorithm SHA256` 与[校验清单](https://github.com/Brickkkkkk/DChat-Lite/blob/v0.1.0/release/SHA256SUMS) 核对。完整解压，保留目录，按包内 README 操作。WorkBuddy 如未识别本地技能，可通过「添加技能 → 上传技能」导入包内的 `DChat-Lite-Skill.zip`，或使用自定义 MCP。只选一种。
+从 [v0.2.0](https://github.com/Brickkkkkk/DChat-Lite/releases/tag/v0.2.0) 下载适用的 ZIP，用 macOS 的 `shasum -a 256` 或 Windows 的 `Get-FileHash -Algorithm SHA256` 与[校验清单](https://github.com/Brickkkkkk/DChat-Lite/blob/v0.2.0/release/SHA256SUMS) 核对。完整解压，保留目录，按包内 README 操作。WorkBuddy 如未识别本地技能，可通过「添加技能 → 上传技能」导入包内的 `DChat-Lite-Skill.zip`，或使用自定义 MCP。只选一种。
 
 ## 卸载
 

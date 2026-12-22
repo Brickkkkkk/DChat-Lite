@@ -7,6 +7,7 @@ const draft = el('draft');
 const connection = el('connection');
 const maxChars = 2000;
 let me = '', peer = '', online = false, ready = false, busy = false;
+let mailboxUrl = '', checking = false, pendingInvite = '';
 let covered = false, revision = 0, pollTimer, toastTimer, pending;
 let lastVersion = '';
 let transcript = [], lastDay = '';
@@ -27,6 +28,7 @@ function toast(value) {
 async function request(path, body) {
   const headers = { 'X-DChat': '1' };
   if (path === 'state' && lastVersion) headers['X-DChat-Revision'] = lastVersion;
+  if (path === 'state' && !document.hidden && !covered) headers['X-DChat-Visible'] = '1';
   if (body) headers['Content-Type'] = 'application/json';
   const res = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
@@ -42,11 +44,13 @@ async function request(path, body) {
 
 function controls() {
   el('pair').disabled = !ready || busy || !el('theirs').value.trim();
-  el('send').disabled = !online || busy || !draft.value.trim() ||
+  el('send').disabled = !ready || !peer || (!online && !mailboxUrl) || busy || !draft.value.trim() ||
     Array.from(draft.value.trim()).length > maxChars;
-  el('proceed').disabled = busy || !ready;
+  el('proceed').disabled = busy || !ready || (checking && pending?.startsWith('cloud/'));
+  el('cancel').disabled = busy;
   el('options').disabled = busy;
-  draft.placeholder = online ? '写消息…' : '对方上线后即可发送';
+  el('invite').disabled = el('checkMail').disabled = el('leave').disabled = !ready || busy || checking;
+  draft.placeholder = online ? '写消息…' : mailboxUrl ? '写离线留言…' : '对方上线后即可发送';
 }
 function resizeDraft() {
   draft.style.height = 'auto';
@@ -91,7 +95,10 @@ function draw(items) {
     row.className = m.mine ? 'message mine' : 'message';
     const bubble = textNode('p', 'bubble', m.text);
     bubble.dir = 'auto';
-    const state = { sending: '发送中', delivered: '已送达', failed: '未确认送达' }[m.status];
+    const state = {
+      sending: '发送中', delivered: '已送达', failed: '未确认送达',
+      queued: '已投递信箱 · 最多暂存 24 小时'
+    }[m.status];
     if (m.status === 'failed') row.classList.add('failed');
     const stamp = clock.format(when) + (m.mine && state ? ' · ' + state : '');
     row.append(bubble, textNode('span', 'stamp', stamp));
@@ -110,35 +117,56 @@ function forgetView() {
   lastDay = '';
   el('jump').hidden = true;
 }
+function updateMailbox(cloud) {
+  const url = cloud?.url || '';
+  const changed = url !== mailboxUrl;
+  if (changed && pending?.startsWith('cloud/')) confirmAction();
+  mailboxUrl = url;
+  checking = Boolean(cloud?.busy);
+  el('joinPane').hidden = Boolean(url);
+  el('joinedPane').hidden = !url;
+  el('checkMail').hidden = !peer;
+  say(el('mailboxHost'), url.replace(/^https:\/\//, ''));
+  say(el('mailboxMode'), url ? '已加入' : '未启用');
+  const status = checking ? '正在连接信箱…' : cloud?.status || '';
+  say(el('mailboxStatus'), status);
+  el('mailboxStatus').hidden = !status || status === el('mailboxError').textContent;
+  if (changed) showMailbox();
+}
 function refresh(data) {
   ready = true;
   const changed = me !== data.me || peer !== (data.peer || '');
   if (changed) {
     me = data.me;
     peer = data.peer || '';
-    dialog.close();
+    closeSettings();
     draft.value = el('theirs').value = '';
     error('sendError');
     error('pairError');
     forgetView();
   }
   online = Boolean(peer && data.online);
+  updateMailbox(data.cloud);
   el('startup').hidden = true;
   el('setup').hidden = Boolean(peer);
   el('chat').hidden = !peer;
-  el('options').hidden = !peer;
+  el('options').hidden = false;
+  el('peerDetails').hidden = el('clear').hidden = el('unpair').hidden = !peer;
   say(el('mine'), me);
   say(el('myCode'), me);
   say(el('peerCode'), peer);
-  say(connection, peer ? (online ? '在线' : '未连接') + ' · ' +
-    peer.slice(0, 4) + '…' + peer.slice(-4) : '双人私聊');
+  const label = peer ? (online ? '在线' : '未连接') + ' · ' +
+    peer.slice(0, 4) + '…' + peer.slice(-4) : '双人私聊';
+  say(connection, label + (mailboxUrl ? ' · 已加入信箱' : ''));
   connection.classList.toggle('online', online);
   if (peer) {
     const items = data.messages;
     el('empty').hidden = items.length > 0;
     if (!items.length) {
-      say(el('emptyTitle'), online ? '已连接' : '等待对方上线');
-      say(el('emptyHint'), online ? '发出第一条消息吧。' : '请让对方也填入你的设备码，并保持两端服务运行。');
+      say(el('emptyTitle'), online ? '已连接' : mailboxUrl ? '对方暂未连接' : '等待对方上线');
+      say(el('emptyHint'), online ? '发出第一条消息吧。' : mailboxUrl
+        ? '双方都加入同一信箱后，可以给对方留言。'
+        : '请让对方也填入你的设备码，并保持两端服务运行。');
       el('showCode').hidden = online;
     }
     if (changed) resizeDraft();
@@ -181,15 +209,22 @@ async function write(op, body, done, errorBox) {
   revision++;
   clearTimeout(pollTimer);
   error(errorBox);
+  if (op === 'send') {
+    say(el('sending'), online ? '正在发送…' : '正在投递到信箱…');
+    el('sending').hidden = false;
+  }
   controls();
   try {
     await request(op, body);
     done();
   } catch (e) {
+    if (op.startsWith('cloud/')) confirmAction();
     const msg = e.name === 'Error' ? e.message :
       (op === 'send' ? '未确认送达，请核对记录后再发送。' : '未能确认结果，请稍后重试。');
     error(errorBox, msg);
+    if (op.startsWith('cloud/')) showMailbox();
   } finally {
+    el('sending').hidden = true;
     busy = false;
     controls();
     poll();
@@ -243,32 +278,100 @@ document.querySelectorAll('[data-copy]').forEach(button => {
     }
   };
 });
-function confirmAction(op) {
+// Preview only. The local service validates the address independently before contacting it.
+function inviteHost(value) {
+  const encoded = /^dchat-invite-v1\.([A-Za-z0-9_-]{1,1024})$/.exec(value)?.[1];
+  if (!encoded) return '';
+  try {
+    const invite = JSON.parse(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')));
+    const { url, token } = invite;
+    const origin = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app$/;
+    if (Object.keys(invite).length !== 2 || typeof url !== 'string' || url.length > 260 || !origin.test(url)) return '';
+    if (typeof token !== 'string' || !/^\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/i.test(token)) return '';
+    return new URL(url).host;
+  } catch { return ''; }
+}
+const actions = {
+  clear: ['清空聊天记录？', '本机所有插件中的这段记录都会清空，对方的记录保留。', '确认清空'],
+  unpair: ['解除配对？', '会清空本机记录。再次联系需要重新配对。', '解除配对'],
+  'cloud/join': ['加入私有信箱？', '请先与邀请人核对上方地址。服务方可见设备码和收发时间，离线消息会在本机加密。', '确认加入'],
+  'cloud/leave': ['退出私有信箱？', '会尝试注销这台设备。即使信箱无法连接，也会停用本机的信箱功能。再次加入需要新邀请。', '退出信箱']
+};
+function confirmAction(op, host = '') {
+  const returning = pending?.startsWith('cloud/');
   pending = op;
+  pendingInvite = el('invite').value = '';
+  error('mailboxError');
   error('actionError');
   el('details').hidden = Boolean(op);
   el('confirm').hidden = !op;
-  say(el('settingsTitle'), op === 'unpair' ? '解除配对？' : op ? '清空聊天记录？' : '聊天设置');
+  say(el('settingsTitle'), op ? actions[op][0] : '聊天设置');
+  say(el('confirmHost'), host);
+  el('confirmHost').hidden = !host;
   if (op) {
-    say(el('confirmText'), op === 'unpair'
-      ? '会清空本机记录。再次联系需要重新配对。'
-      : '本机所有插件中的这段记录都会清空，对方的记录保留。');
-    say(el('proceed'), op === 'unpair' ? '解除配对' : '确认清空');
+    const [, note, label] = actions[op];
+    say(el('confirmText'), note + (mailboxUrl && op === 'unpair' ? '本机会保留信箱设置。' : ''));
+    say(el('proceed'), label);
+    el('proceed').classList.toggle('danger', op !== 'cloud/join');
     el('cancel').focus();
-  }
+  } else if (returning) showMailbox();
+  controls();
 }
 el('options').onclick = el('showCode').onclick = () => {
   confirmAction();
+  el('mailbox').open = false;
   dialog.showModal();
 };
-el('dismiss').onclick = () => dialog.close();
+function closeSettings() {
+  pendingInvite = el('invite').value = '';
+  pending = undefined;
+  dialog.close();
+}
+dialog.oncancel = closeSettings;
+function showMailbox() {
+  if (dialog.open && el('mailbox').open) el('mailbox').scrollIntoView({ block: 'nearest' });
+}
+el('mailbox').ontoggle = () => {
+  if (el('mailbox').open) showMailbox();
+  else { el('invite').value = ''; error('mailboxError'); }
+};
+el('invite').oninput = e => {
+  const value = e.target.value.trim();
+  e.target.value = '';
+  const host = inviteHost(value);
+  if (!host) {
+    error('mailboxError', '请一次粘贴完整的私有信箱邀请。');
+    showMailbox();
+    return;
+  }
+  confirmAction('cloud/join', host);
+  pendingInvite = value;
+};
+el('checkMail').onclick = () => {
+  say(el('checkMail'), '正在收取…');
+  write('cloud/poll', {}, () => {}, 'mailboxError').finally(() => say(el('checkMail'), '立即收取'));
+};
+el('leave').onclick = () => confirmAction('cloud/leave', new URL(mailboxUrl).host);
+el('dismiss').onclick = closeSettings;
 el('clear').onclick = () => confirmAction('clear');
 el('unpair').onclick = () => confirmAction('unpair');
 el('cancel').onclick = () => confirmAction();
 el('proceed').onclick = () => {
   const op = pending;
+  if (!op || el('proceed').disabled) return;
+  if (op.startsWith('cloud/')) {
+    const joining = op === 'cloud/join';
+    const body = joining ? { invite: pendingInvite } : {};
+    pendingInvite = '';
+    say(el('proceed'), joining ? '正在加入…' : '正在退出…');
+    write(op, body, () => {
+      closeSettings();
+      toast(joining ? '已加入私有信箱' : '已退出私有信箱');
+    }, 'mailboxError');
+    return;
+  }
   write(op, op === 'unpair' ? { peer } : {}, () => {
-    dialog.close();
+    closeSettings();
     lastVersion = '';
     forgetView();
     draft.value = '';
@@ -277,7 +380,7 @@ el('proceed').onclick = () => {
   }, 'actionError');
 };
 function cover() {
-  dialog.close();
+  closeSettings();
   window.getSelection()?.removeAllRanges();
   covered = true;
   lastVersion = '';

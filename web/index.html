@@ -67,7 +67,7 @@
         <textarea id="theirs" rows="3" placeholder="粘贴对方的 64 位设备码" spellcheck="false" autocapitalize="none" autocorrect="off" required></textarea>
         <p role="alert" id="pairError" class="error" hidden></p>
         <button id="pair" class="primary" type="submit" disabled>确认配对</button>
-        <p class="fine">各插件共用此配对。最近 100 条消息只存在内存中，服务停止后清空。配对后通过 iroh 网络发现对方，必要时使用中继。</p>
+        <p class="fine">各插件共用配对，本机只在内存保留最近 100 条消息。默认通过 iroh 发现对方，必要时使用中继。可在右上角的聊天设置中加入私有离线信箱。</p>
       </form>
     </section>
 
@@ -83,6 +83,7 @@
       </div>
       <div class="compose">
         <button type="button" id="jump" hidden>查看新消息 ↓</button>
+        <p id="sending" role="status" hidden></p>
         <p id="sendError" class="error" role="alert" hidden></p>
         <form id="sendForm" autocomplete="off">
           <textarea id="draft" rows="1" placeholder="写消息…" aria-label="消息" spellcheck="false" autocorrect="off" autocapitalize="none"></textarea>
@@ -106,13 +107,34 @@
         <button type="button" class="link" data-copy="myCode"><svg aria-hidden="true"><use href="#copy"/></svg>复制</button>
       </div>
       <output id="myCode" class="code" tabindex="0"></output>
-      <span>对方的设备码</span>
-      <output id="peerCode" class="code" tabindex="0"></output>
+      <div id="peerDetails">
+        <span>对方的设备码</span>
+        <output id="peerCode" class="code" tabindex="0"></output>
+      </div>
       <p class="fine">消息不自动提交给 AI。允许 AI 读取此标签页或电脑屏幕时，聊天内容可能可见。</p>
+      <details id="mailbox">
+        <summary>私有离线信箱 <small id="mailboxMode"></small></summary>
+        <p>双方各用一份邀请加入同一信箱，仍需交换设备码。优先点对点发送，发不出时才将加密文字暂存到信箱，最长 24 小时。</p>
+        <div id="joinPane">
+          <label for="invite">粘贴一次性邀请</label>
+          <input id="invite" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" maxlength="2048" placeholder="dchat-invite-v1.…">
+        </div>
+        <div id="joinedPane" hidden>
+          <output id="mailboxHost" class="code"></output>
+          <p>配对后，聊天页可见时每分钟自动收取。</p>
+          <div class="line">
+            <button type="button" class="link" id="checkMail">立即收取</button>
+            <button type="button" class="link danger" id="leave">退出信箱</button>
+          </div>
+        </div>
+        <p id="mailboxStatus" role="status" hidden></p>
+        <p class="error" id="mailboxError" role="alert" hidden></p>
+      </details>
       <button type="button" class="action" id="clear">清空本机聊天记录</button>
       <button type="button" class="action danger" id="unpair">解除配对</button>
     </div>
     <div id="confirm" hidden>
+      <output id="confirmHost" class="code" hidden></output>
       <p id="confirmText"></p>
       <button type="button" class="primary danger" id="proceed"></button>
       <button type="button" class="action" id="cancel">取消</button>

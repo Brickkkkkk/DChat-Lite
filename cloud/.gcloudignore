@@ -1,0 +1,10 @@
+*
+!Dockerfile
+!.dockerignore
+!package.json
+!package-lock.json
+!server.js
+!mailbox.js
+!protocol.js
+!http.js
+!firestore.js

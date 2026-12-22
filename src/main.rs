@@ -1,4 +1,6 @@
+mod capsule;
 mod chat;
+mod mailbox;
 mod mcp;
 use anyhow::{bail, ensure, Context, Result};
 use axum::{
@@ -89,6 +91,11 @@ fn result(r: Result<()>) -> Response {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Join {
+    invite: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Peer {
     peer: String,
 }
@@ -128,6 +135,9 @@ fn routes(st: App) -> Router {
             "/api/state",
             get(
                 |State(s): State<App>, h: axum::http::HeaderMap| async move {
+                    if h.get("x-dchat-visible").is_some_and(|v| v == "1") {
+                        s.chat.check_mail();
+                    }
                     let known = h.get("x-dchat-revision").and_then(|v| v.to_str().ok());
                     match s.chat.delta(known) {
                         Some(data) => Json(data).into_response(),
@@ -149,6 +159,39 @@ fn routes(st: App) -> Router {
             }),
         )
         .route("/api/send", post(send))
+        .route(
+            "/api/cloud/join",
+            post(|State(s): State<App>, Json(p): Json<Join>| async move {
+                result(
+                    tokio::spawn(async move { s.chat.join(p.invite).await })
+                        .await
+                        .context("加入中断")
+                        .and_then(|r| r),
+                )
+            }),
+        )
+        .route(
+            "/api/cloud/leave",
+            post(|State(s): State<App>, Json(_): Json<Value>| async move {
+                result(
+                    tokio::spawn(async move { s.chat.leave().await })
+                        .await
+                        .context("退出中断")
+                        .and_then(|r| r),
+                )
+            }),
+        )
+        .route(
+            "/api/cloud/poll",
+            post(|State(s): State<App>, Json(_): Json<Value>| async move {
+                result(
+                    tokio::spawn(async move { s.chat.poll().await })
+                        .await
+                        .context("收信中断")
+                        .and_then(|r| r),
+                )
+            }),
+        )
         .route(
             "/api/clear",
             post(|State(s): State<App>, Json(_): Json<Value>| async move {
@@ -285,7 +328,7 @@ fn main() -> Result<()> {
             println!("已停止本机 DChat Lite")
         }
         Some("mcp") => mcp::run()?,
-        _ => println!("DChat Lite 0.1.0  |  start / stop / mcp / serve"),
+        _ => println!("DChat Lite 0.2.0  |  start / stop / mcp / serve"),
     }
     Ok(())
 }
