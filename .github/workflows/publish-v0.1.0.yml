@@ -1,0 +1,70 @@
+name: Publish verified v0.1.0 builds
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-v0.1.0.yml]
+
+concurrency:
+  group: dchat-release
+  cancel-in-progress: true
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'Brickkkkkk/DChat-Lite'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Verify sources and download the two tested native builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 71c4bde7707e0efcb19f5e068abed7fa291e51cb
+          git diff --exit-code HEAD^ HEAD -- . ':!.github/workflows/publish-v0.1.0.yml'
+          git diff --exit-code 203563d1a72c5831a7268a94a2403e7b6d9a41f4 HEAD -- . ':!.github/workflows/*' ':!tests/smoke.py'
+          mkdir -p bin
+          get_native() {
+            local id=$1 digest=$2 file=$3
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/$id.zip"
+            echo "$digest  $RUNNER_TEMP/$id.zip" | sha256sum -c -
+            unzip -p "$RUNNER_TEMP/$id.zip" "$file" > "bin/$file"
+            test -s "bin/$file"
+          }
+          get_native 17521492570 631c52db341ecf0e57dba995fa6bb5b8a60ba427cd138bb7bcc61e726ff76f1f dchat-lite
+          get_native 17521514831 8aba679d5427cb4599c3860286a3574662044edf06e9a405ad81659976ad55d0 dchat-lite.exe
+      - name: Verify integration and package
+        run: |
+          set -euo pipefail
+          node --test plugin.test.mjs
+          chmod 755 bin/dchat-lite
+          chmod 644 bin/dchat-lite.exe
+          python3 tools/package.py bin/dchat-lite bin/dchat-lite.exe
+          (cd release && sha256sum -c SHA256SUMS)
+      - name: Publish the installable Git package, plugin index and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.1.0
+          if git ls-remote --exit-code --tags origin refs/tags/$tag; then
+            echo 'Existing release tag left untouched.' >&2
+            exit 1
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add bin/dchat-lite bin/dchat-lite.exe release/SHA256SUMS
+          git commit -m "Bundle tested macOS and Windows programs for DSH $tag"
+          python3 tools/make_index.py "$(git rev-parse HEAD)"
+          git add index.json
+          git commit -m "Index the installable DSH bundle for $tag"
+          git tag "$tag"
+          git push --atomic origin HEAD:main "refs/tags/$tag"
+          gh release create "$tag" --verify-tag --title "DChat Lite $tag" \
+            --notes-file RELEASE.md release/*.zip release/SHA256SUMS
