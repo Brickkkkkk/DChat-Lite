@@ -1,6 +1,6 @@
 #Requires -Version 5.1
 <#
-Run from a trusted checkout of DChat-Lite, as the current Windows user.
+Run from a trusted checkout of DeepChat, as the current Windows user.
   .\tools\install-windows.ps1
   .\tools\install-windows.ps1 -Target DSH
 This installs a WorkBuddy skill or a DSH plugin. It never opens the chat,
@@ -16,10 +16,10 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
     throw 'This installer requires 64-bit Windows.'
 }
-$version = 'v0.2.0'
+$version = 'v0.3.0'
 $isDSH = $Target -eq 'DSH'
 if ($isDSH) { $Target = 'DSH' } else { $Target = 'WorkBuddy' }
-$name = "DChat-Lite-$Target-Windows-x64"
+$name = "DeepChat-$Target-Windows-x64"
 $asset = "$name.zip"
 $release = Join-Path (Split-Path -Parent $PSScriptRoot) 'release'
 $manifest = Join-Path $release 'SHA256SUMS'
@@ -38,10 +38,10 @@ if ($isDSH) {
         throw 'Start DSH Desktop once to initialize the profile, quit DSH and retry.'
     } else {
         if ((Get-Content -LiteralPath $profileFile -Raw) -match '"dsh-plugin-dchat-lite"') {
-            throw 'DChat Lite is already registered in DSH. Existing registration left intact.'
+            throw 'DeepChat is already registered in DSH. Existing registration left intact.'
         }
     }
-    $parent = Join-Path $env:LOCALAPPDATA 'DChat-Lite'
+    $parent = Join-Path $env:LOCALAPPDATA 'DeepChat'
     $destination = Join-Path $parent "DSH-$version"
     $prefix = "$name/"
     $files = @('package.json', 'cordis.patch.yml', 'index.js', 'client.js', 'locale/en.json', 'locale/zh.json', 'bin/dchat-lite.exe', 'README.md')
@@ -65,7 +65,7 @@ try {
     if (Test-Path -LiteralPath $localZip -PathType Leaf) {
         Copy-Item -LiteralPath $localZip -Destination $archive
     } else {
-        $url = "https://github.com/Brickkkkkk/DChat-Lite/releases/download/$version/$asset"
+        $url = "https://github.com/Brickkkkkk/DeepChat/releases/download/$version/$asset"
         Invoke-WebRequest -Uri $url -UseBasicParsing -OutFile $archive
     }
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $digests[0]) {
@@ -107,10 +107,10 @@ try {
         if ($LASTEXITCODE -ne 0) {
             throw "DSH registration failed. Initialize the desktop profile, quit DSH and retry. Files are in $destination."
         }
-        Write-Output "Installed DChat Lite. Keep $destination and restart DSH."
+        Write-Output "Installed DeepChat. Keep $destination and restart DSH."
     } else {
-        Write-Output "DChat Lite skill ready in $destination. Restart WorkBuddy and ask to open DChat Lite."
-        Write-Output "If the skill is not listed, use Add skill > Upload skill with DChat-Lite-Skill.zip from the $asset release."
+        Write-Output "DeepChat skill ready in $destination. Restart WorkBuddy and ask to open DeepChat."
+        Write-Output "If the skill is not listed, use Add skill > Upload skill with DeepChat-Skill.zip from the $asset release."
     }
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force

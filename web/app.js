@@ -44,13 +44,13 @@ async function request(path, body) {
 
 function controls() {
   el('pair').disabled = !ready || busy || !el('theirs').value.trim();
-  el('send').disabled = !ready || !peer || (!online && !mailboxUrl) || busy || !draft.value.trim() ||
+  el('send').disabled = !ready || !peer || busy || !draft.value.trim() ||
     Array.from(draft.value.trim()).length > maxChars;
   el('proceed').disabled = busy || !ready || (checking && pending?.startsWith('cloud/'));
   el('cancel').disabled = busy;
   el('options').disabled = busy;
   el('invite').disabled = el('checkMail').disabled = el('leave').disabled = !ready || busy || checking;
-  draft.placeholder = online ? '写消息…' : mailboxUrl ? '写离线留言…' : '对方上线后即可发送';
+  draft.placeholder = online ? '写消息…' : mailboxUrl ? '写离线留言…' : '写消息，连接后自动发送…';
 }
 function resizeDraft() {
   draft.style.height = 'auto';
@@ -78,8 +78,9 @@ function draw(items) {
   const unchanged = today === lastDay && transcript.length <= items.length &&
     transcript.every((item, i) => item.id === items[i].id && item.status === items[i].status);
   if (unchanged && items.length === transcript.length) return;
-  const follow = nearBottom() || !transcript.length || !items.length ||
-    (items.at(-1)?.mine && items.at(-1)?.id !== transcript.at(-1)?.id);
+  const last = items.at(-1);
+  const appended = last && !transcript.some(item => item.id === last.id);
+  const follow = nearBottom() || !transcript.length || !last || (appended && last.mine);
   const start = unchanged ? transcript.length : 0;
   const fragment = document.createDocumentFragment();
   let prev = start ? new Date(items[start - 1].at).toDateString() : '';
@@ -96,26 +97,45 @@ function draw(items) {
     const bubble = textNode('p', 'bubble', m.text);
     bubble.dir = 'auto';
     const state = {
-      sending: '发送中', delivered: '已送达', failed: '未确认送达',
+      pending: '本机待发', sending: '发送中', delivered: '已送达', failed: '未确认送达',
       queued: '已投递信箱 · 最多暂存 24 小时'
     }[m.status];
     if (m.status === 'failed') row.classList.add('failed');
     const stamp = clock.format(when) + (m.mine && state ? ' · ' + state : '');
-    row.append(bubble, textNode('span', 'stamp', stamp));
+    const meta = textNode('span', 'stamp', stamp);
+    if (m.mine && m.status === 'delivered') meta.title = '对方设备已确认接收，不提供已读回执';
+    if (m.mine && m.status === 'pending') {
+      const body = { peer, id: m.id };
+      const cancel = textNode('button', 'cancelSend', '取消发送');
+      cancel.type = 'button';
+      cancel.title = '停止后续尝试，无法撤回已发出的消息';
+      cancel.onclick = () => write('cancel', body, () => toast('已取消本机待发'), 'sendError');
+      meta.append(cancel);
+    }
+    row.append(bubble, meta);
     fragment.append(row);
   }
   if (start) list.append(fragment);
   else list.replaceChildren(fragment);
   if (follow) bottom();
-  else if (items.at(-1)?.id !== transcript.at(-1)?.id) el('jump').hidden = false;
+  else if (appended) el('jump').hidden = false;
   transcript = items.map(({ id, status }) => ({ id, status }));
   lastDay = today;
 }
 function forgetView() {
   el('messages').replaceChildren();
+  el('outbox').hidden = true;
   transcript = [];
   lastDay = '';
   el('jump').hidden = true;
+}
+function updateOutbox(count, problem) {
+  const note = el('outbox');
+  const summary = count ? `本机待发 ${count} 条` : '';
+  const hint = problem || (count && !online ? '两边打开私聊页并连上后自动发送' : '');
+  say(note, [summary, hint].filter(Boolean).join(' · '));
+  note.hidden = !count && !problem;
+  note.classList.toggle('issue', Boolean(problem));
 }
 function updateMailbox(cloud) {
   const url = cloud?.url || '';
@@ -161,12 +181,13 @@ function refresh(data) {
   connection.classList.toggle('online', online);
   if (peer) {
     const items = data.messages;
+    updateOutbox(data.pendingCount, data.queueError);
     el('empty').hidden = items.length > 0;
     if (!items.length) {
-      say(el('emptyTitle'), online ? '已连接' : mailboxUrl ? '对方暂未连接' : '等待对方上线');
+      say(el('emptyTitle'), online ? '已连接' : mailboxUrl ? '对方暂未连接' : '可以先写消息');
       say(el('emptyHint'), online ? '发出第一条消息吧。' : mailboxUrl
         ? '双方都加入同一信箱后，可以给对方留言。'
-        : '请让对方也填入你的设备码，并保持两端服务运行。');
+        : '请让对方也填入你的设备码。消息会加密保存在本机，两边打开私聊页并连上后自动发送。');
       el('showCode').hidden = online;
     }
     if (changed) resizeDraft();
@@ -209,8 +230,10 @@ async function write(op, body, done, errorBox) {
   revision++;
   clearTimeout(pollTimer);
   error(errorBox);
+  const cancelButtons = el('messages').querySelectorAll('.cancelSend');
+  for (const button of cancelButtons) button.disabled = true;
   if (op === 'send') {
-    say(el('sending'), online ? '正在发送…' : '正在投递到信箱…');
+    say(el('sending'), online ? '正在发送…' : mailboxUrl ? '正在投递到信箱…' : '正在保存到本机…');
     el('sending').hidden = false;
   }
   controls();
@@ -224,6 +247,7 @@ async function write(op, body, done, errorBox) {
     error(errorBox, msg);
     if (op.startsWith('cloud/')) showMailbox();
   } finally {
+    for (const button of cancelButtons) button.disabled = false;
     el('sending').hidden = true;
     busy = false;
     controls();
@@ -292,8 +316,8 @@ function inviteHost(value) {
   } catch { return ''; }
 }
 const actions = {
-  clear: ['清空聊天记录？', '本机所有插件中的这段记录都会清空，对方的记录保留。', '确认清空'],
-  unpair: ['解除配对？', '会清空本机记录。再次联系需要重新配对。', '解除配对'],
+  clear: ['清空聊天记录？', '会清空本机所有插件中的记录并取消本机待发消息。已发出的消息不会撤回。', '确认清空'],
+  unpair: ['解除配对？', '会清空本机记录并取消本机待发消息。已发出的消息不会撤回。再次联系需要重新配对。', '解除配对'],
   'cloud/join': ['加入私有信箱？', '请先与邀请人核对上方地址。服务方可见设备码和收发时间，离线消息会在本机加密。', '确认加入'],
   'cloud/leave': ['退出私有信箱？', '会尝试注销这台设备。即使信箱无法连接，也会停用本机的信箱功能。再次加入需要新邀请。', '退出信箱']
 };
@@ -370,7 +394,7 @@ el('proceed').onclick = () => {
     }, 'mailboxError');
     return;
   }
-  write(op, op === 'unpair' ? { peer } : {}, () => {
+  write(op, { peer }, () => {
     closeSettings();
     lastVersion = '';
     forgetView();

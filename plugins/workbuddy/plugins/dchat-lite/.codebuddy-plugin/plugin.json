@@ -1,7 +1,7 @@
 {
   "name": "dchat-lite",
-  "version": "0.2.0",
-  "description": "在 WorkBuddy 的浏览器面板中打开双人私聊。只提供本地入口，配对和聊天由用户完成。",
-  "author": {"name": "DChat Lite"},
-  "keywords": ["dchat", "chat", "私聊"]
+  "version": "0.3.0",
+  "description": "在 WorkBuddy 的浏览器面板中打开 DeepChat 双人私聊。只提供本地入口，配对和聊天由用户完成。",
+  "author": {"name": "DeepChat"},
+  "keywords": ["deepchat", "dchat", "chat", "私聊"]
 }

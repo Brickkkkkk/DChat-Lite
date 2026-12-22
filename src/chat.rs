@@ -1,5 +1,9 @@
 //! One contact, one bounded in-memory conversation. No agent or filesystem commands.
+#[cfg(test)]
+mod local_tests;
 mod offline;
+mod outbox;
+mod storage;
 use anyhow::{ensure, Context, Result};
 use iroh::{
     endpoint::{presets, Connection},
@@ -16,7 +20,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 use tokio::{
-    sync::watch,
+    sync::{watch, Notify},
     time::{sleep, timeout},
 };
 use uuid::Uuid;
@@ -40,9 +44,24 @@ struct Wire {
     id: String,
     text: String,
 }
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pending {
+    id: String,
+    text: String,
+    at: u64,
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    pending: VecDeque<Pending>,
+    received: VecDeque<String>,
+}
 struct Room {
     cloud: offline::Cloud,
-    received: VecDeque<String>,
+    snapshot: Snapshot,
+    in_flight: Option<String>,
+    queue_error: Option<outbox::QueueError>,
     peer: Option<PublicKey>,
     connection: Option<Connection>,
     messages: VecDeque<Message>,
@@ -50,29 +69,9 @@ struct Room {
 }
 impl Room {
     fn push(&mut self, m: Message) {
-        if self.messages.len() >= CAP {
-            self.messages.pop_front();
-        }
         self.messages.push_back(m);
+        self.trim_history();
         self.revision += 1;
-    }
-    fn receive(&mut self, id: String, text: String, at: u64) {
-        // P2P may have succeeded even when its receipt was lost. A second
-        // copy from the mailbox must not appear as a new message.
-        if self.received.contains(&id) {
-            return;
-        }
-        if self.received.len() >= 1024 {
-            self.received.pop_front();
-        }
-        self.received.push_back(id.clone());
-        self.push(Message {
-            id,
-            mine: false,
-            text,
-            at,
-            status: "delivered",
-        });
     }
     fn live(&self) -> Option<&Connection> {
         self.connection
@@ -80,6 +79,9 @@ impl Room {
             .filter(|c| c.close_reason().is_none())
     }
     fn drop_connection(&mut self) {
+        if let Some(id) = self.in_flight.take() {
+            self.sending(&id, "pending");
+        }
         if let Some(c) = self.connection.take() {
             c.close(0u32.into(), b"bye");
             self.revision += 1;
@@ -122,6 +124,8 @@ pub struct Chat {
     dir: PathBuf,
     secret: SecretKey,
     room: Mutex<Room>,
+    wake: Notify,
+    panel_until: watch::Sender<tokio::time::Instant>,
     change: watch::Sender<Option<PublicKey>>,
 }
 impl Chat {
@@ -148,15 +152,21 @@ impl Chat {
         };
         let (change, _) = watch::channel(peer);
         let cloud = offline::Cloud::load(&dir);
+        let (snapshot, queue_error) = Room::restore(&dir, &secret, peer.as_ref());
+        let messages = snapshot.pending.iter().map(Pending::display).collect();
         Ok(Arc::new(Self {
             dir,
             secret,
+            wake: Notify::new(),
+            panel_until: watch::channel(tokio::time::Instant::now()).0,
             room: Mutex::new(Room {
                 cloud,
-                received: VecDeque::new(),
+                snapshot,
+                queue_error,
+                in_flight: None,
                 peer,
                 connection: None,
-                messages: VecDeque::new(),
+                messages,
                 revision: u32::from_be_bytes(Uuid::new_v4().as_bytes()[..4].try_into().unwrap())
                     as u64,
             }),
@@ -175,6 +185,7 @@ impl Chat {
         }
         Some(json!({
             "me":code(&self.secret.public()),"peer":r.peer.as_ref().map(code),
+            "pendingCount":r.snapshot.pending.len(),"queueError":r.queue_error.map(outbox::QueueError::message),
             "cloud":r.cloud.view(),"online":r.live().is_some(),"messages":r.messages,"revision":tag
         }))
     }
@@ -183,6 +194,10 @@ impl Chat {
         ensure!(pk != self.secret.public(), "不能绑定自己的设备码");
         let mut r = self.room.lock().unwrap();
         ensure!(r.peer.is_none(), "已有绑定，请先刷新并确认");
+        ensure!(
+            !self.dir.join("outbox").exists(),
+            "发现旧待发队列，请检查配对文件"
+        );
         private_file(&self.dir.join("peer"), code(&pk).as_bytes()).context("无法保存配对信息")?;
         r.peer = Some(pk);
         r.cloud.contact_changed();
@@ -196,20 +211,14 @@ impl Chat {
             r.peer.as_ref().map(code).as_deref() == Some(raw),
             "绑定已变更，请刷新"
         );
+        self.clear_locked(&mut r, true)?;
         fs::remove_file(self.dir.join("peer")).context("无法删除本机配对")?;
         r.drop_connection();
-        r.messages.clear();
-        r.received.clear();
         r.peer = None;
         r.cloud.contact_changed();
         r.revision += 1;
         self.change.send_replace(None);
         Ok(())
-    }
-    pub fn clear(&self) {
-        let mut r = self.room.lock().unwrap();
-        r.messages.clear();
-        r.revision += 1;
     }
     pub async fn send(&self, peer: &str, text: String) -> Result<()> {
         ensure!(valid(&text), "请输入 1 至 2000 个字符");
@@ -218,18 +227,17 @@ impl Chat {
             text,
         };
         let at = now();
-        let (conn, fallback) = {
+        let (conn, mailbox, epoch) = {
             let mut r = self.room.lock().unwrap();
             ensure!(
                 r.peer.as_ref().map(code).as_deref() == Some(peer),
                 "绑定已变更，请刷新"
             );
+            r.readable()?;
             let conn = r.live().cloned();
-            let fallback = r.cloud.snapshot();
-            ensure!(
-                conn.is_some() || fallback.is_some(),
-                "对方尚未连接，请稍后发送"
-            );
+            let Some((mailbox, epoch)) = r.cloud.snapshot() else {
+                return self.enqueue(&mut r, wire, at);
+            };
             ensure!(
                 r.messages.iter().filter(|m| m.status == "sending").count() < 4,
                 "请等上一条消息确认"
@@ -241,7 +249,7 @@ impl Chat {
                 at,
                 status: "sending",
             });
-            (conn, fallback)
+            (conn, mailbox, epoch)
         };
         let direct = if let Some(conn) = conn {
             matches!(timeout(DEADLINE, send_wire(&conn, &wire)).await, Ok(Ok(())))
@@ -250,12 +258,10 @@ impl Chat {
         };
         let result = if direct {
             Ok("delivered")
-        } else if let Some((mailbox, epoch)) = fallback {
+        } else {
             self.queue(mailbox, epoch, peer, &wire, at)
                 .await
                 .map(|_| "queued")
-        } else {
-            Err(anyhow::anyhow!("未收到送达确认，消息可能已送达"))
         };
         let mut r = self.room.lock().unwrap();
         if let Some(m) = r.messages.iter_mut().find(|m| m.mine && m.id == wire.id) {
@@ -264,7 +270,40 @@ impl Chat {
         }
         result.map(|_| ())
     }
+    // A background panel polls every 15s. Suspend P2P when all panels stop
+    // polling instead of acknowledging unseen messages for the full 30 min
+    // that the local service keeps its in-memory history alive.
+    pub fn panel_poll(&self) {
+        self.panel_until
+            .send_replace(tokio::time::Instant::now() + Duration::from_secs(25));
+    }
     pub async fn network(self: Shared) {
+        let mut panel = self.panel_until.subscribe();
+        loop {
+            let deadline = *panel.borrow_and_update();
+            if deadline <= tokio::time::Instant::now() {
+                if panel.changed().await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            let idle = async {
+                let mut end = deadline;
+                loop {
+                    tokio::time::sleep_until(end).await;
+                    end = *panel.borrow_and_update();
+                    if end <= tokio::time::Instant::now() {
+                        break;
+                    }
+                }
+            };
+            tokio::select! {
+                _ = idle => self.room.lock().unwrap().drop_connection(),
+                _ = self.network_while_open() => break,
+            }
+        }
+    }
+    async fn network_while_open(self: &Shared) {
         let mut change = self.change.subscribe();
         loop {
             let peer = *change.borrow_and_update();
@@ -374,7 +413,7 @@ impl Chat {
                             && r.live().map(Connection::stable_id) == Some(c.stable_id()),
                         "pair changed"
                     );
-                    r.receive(wire.id.clone(), wire.text, now());
+                    self.receive(&mut r, wire.id.clone(), wire.text, now())?;
                 }
                 tx.write_all(wire.id.as_bytes()).await?;
                 tx.finish()?;
@@ -382,7 +421,7 @@ impl Chat {
             #[allow(unreachable_code)]
             Ok::<(), anyhow::Error>(())
         };
-        tokio::select! {res=heart=>res,res=recv=>res}
+        tokio::select! {res=heart=>res,res=recv=>res,res=self.drain(c)=>res}
     }
 }
 async fn send_wire(c: &Connection, w: &Wire) -> Result<()> {
@@ -402,7 +441,7 @@ mod tests {
     pub(super) fn fresh() -> Shared {
         Chat::open(std::env::temp_dir().join(format!("dchat-test-{}", Uuid::new_v4()))).unwrap()
     }
-    async fn bind(chat: &Chat) -> Endpoint {
+    pub(super) async fn bind(chat: &Chat) -> Endpoint {
         Endpoint::builder(presets::Minimal)
             .secret_key(chat.secret.clone())
             .clear_ip_transports()
@@ -452,7 +491,9 @@ mod tests {
             let b_id = code(&b.secret.public());
             a.pair(&b_id).unwrap();
             b.pair(&a_id).unwrap();
-            assert!(a.send(&b_id, "offline".into()).await.is_err());
+            a.send(&b_id, "offline".into()).await.unwrap();
+            assert_eq!(a.view()["pendingCount"], 1);
+            a.clear().unwrap();
             let left = bind(&a).await;
             let right = bind(&b).await;
             let dest = EndpointAddr::new(right.id()).with_ip_addr(right.bound_sockets()[0]);
@@ -470,6 +511,9 @@ mod tests {
             let (x, y) = tokio::join!(a.send(&b_id, "你好🔔".into()), b.send(&a_id, "收到".into()));
             x.unwrap();
             y.unwrap();
+            while a.view()["pendingCount"] != 0 || b.view()["pendingCount"] != 0 {
+                sleep(Duration::from_millis(10)).await;
+            }
             assert!(a.view()["messages"]
                 .as_array()
                 .unwrap()
@@ -481,14 +525,15 @@ mod tests {
                 .iter()
                 .any(|m| m["text"] == "你好🔔" && m["mine"] == false));
             assert!(a.send(&a_id, "wrong recipient".into()).await.is_err());
-            a.clear();
+            a.clear().unwrap();
             assert_eq!(a.view()["messages"], json!([]));
             assert_eq!(b.view()["messages"].as_array().unwrap().len(), 2);
             a.unpair(&b_id).unwrap();
             t1.await.unwrap();
             t2.await.unwrap();
             assert_eq!(b.view()["online"], false);
-            assert!(b.send(&a_id, "no".into()).await.is_err());
+            b.send(&a_id, "no".into()).await.unwrap();
+            assert_eq!(b.view()["pendingCount"], 1);
             left.close().await;
             right.close().await;
             fs::remove_dir_all(&a.dir).unwrap();

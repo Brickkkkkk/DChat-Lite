@@ -20,7 +20,7 @@ for key,title,binary,target in (
  ('dsh','DSH-Mac-arm64',mac,'bin'),
  ('dsh','DSH-Windows-x64',win,'bin')):
     with TemporaryDirectory() as tmp:
-        name='DChat-Lite-'+title
+        name='DeepChat-'+title
         tree=Path(tmp)/name
         shutil.copytree(base/'plugins'/key,tree)
         if key == 'dsh':
@@ -33,7 +33,7 @@ for key,title,binary,target in (
         (bindir/binary.name).chmod(0o755)
         shutil.copyfile(base/'USAGE.md',tree/'Usage.md')
         if key=='workbuddy':
-            archive(tree/'DChat-Lite-Skill.zip',bindir.parent)
+            archive(tree/'DeepChat-Skill.zip',bindir.parent)
         if key=='dsh':
             (tree/('Install-Windows.cmd' if binary==mac else 'Install.command')).unlink()
         for cmd in tree.glob("*.cmd"):

@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "DChat Lite · 双人私聊",
-    "description": "在 DeepSeek Harness 侧边栏与 DSH、Codex 或 WorkBuddy 用户文字私聊。互换设备码配对，默认 P2P，可自建离线信箱。插件不会把消息正文转发到 AI 对话。"
+    "title": "DeepChat · 双人私聊",
+    "description": "在 DeepSeek Harness 侧边栏与 DSH、Codex 或 WorkBuddy 用户文字私聊。互换设备码后默认通过 P2P 聊天。待发消息加密保存在本机，双方重新连接后自动发送。可选用自建信箱。插件不会把消息转发给 AI。"
   }
 }

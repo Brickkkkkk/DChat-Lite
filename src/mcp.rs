@@ -15,11 +15,11 @@ fn handle(req: &Value) -> Option<Value> {
                 Some(v @ ("2024-11-05" | "2025-03-26" | "2025-06-18" | "2025-11-25")) => v,
                 _ => "2025-11-25",
             };
-            json!({"protocolVersion":version,"serverInfo":{"name":"dchat-lite","version":"0.2.0"},"capabilities":{"tools":{}}})
+            json!({"protocolVersion":version,"serverInfo":{"name":"dchat-lite","version":env!("CARGO_PKG_VERSION")},"capabilities":{"tools":{}}})
         }
         "ping" => json!({}),
         "tools/list" => {
-            json!({"tools":[{"name":"dchat_open","description":"仅用户主动要求时打开本机 DChat Lite 私聊入口。只返回本地链接。不要读取网页、设备码或私信。","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}]})
+            json!({"tools":[{"name":"dchat_open","description":"仅用户主动要求时打开本机 DeepChat 私聊入口。只返回本地链接。不要读取网页、设备码或私信。","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}]})
         }
         "tools/call" => {
             if params["name"] != "dchat_open"

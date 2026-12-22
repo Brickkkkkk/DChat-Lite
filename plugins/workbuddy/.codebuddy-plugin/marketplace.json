@@ -1,13 +1,13 @@
 {
   "name": "dchat-local",
-  "description": "DChat 本地插件",
-  "owner": {"name": "DChat Lite"},
+  "description": "DeepChat 本地插件",
+  "owner": {"name": "DeepChat"},
   "plugins": [
     {
       "name": "dchat-lite",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "source": "./plugins/dchat-lite",
-      "description": "双人私聊，双方手动配对。"
+      "description": "DeepChat 双人私聊，双方手动配对。待发消息加密保存在本机。"
     }
   ]
 }

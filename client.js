@@ -39,14 +39,14 @@ window.__ModuleLoader__.load({
         : status === 'failed' ? '本地服务启动失败。请检查插件版本和系统权限，再点重试。'
         : '正在打开双人私聊…'
       return h('section', {
-        'aria-label': 'DChat Lite', style: {
+        'aria-label': 'DeepChat', style: {
           height: '100%', width: '100%', minHeight: 0, display: 'flex', flexDirection: 'column',
           background: 'var(--dsw-alias-bg-base, Canvas)', color: 'var(--dsw-alias-label-primary, CanvasText)'
         }
       }, h('header', { style: {
         display: 'flex', padding: '10px 16px', gap: 16, alignItems: 'center', fontSize: 12,
         borderBottom: '1px solid var(--dsw-alias-border-l1, #8883)'
-      } }, h('strong', { style: { marginRight: 'auto' } }, 'DChat Lite'),
+      } }, h('strong', { style: { marginRight: 'auto' } }, 'DeepChat'),
       status !== 'starting' && h('button', { type: 'button', style: button, onClick: () => setAttempt(n => n + 1) },
         status === 'ready' ? '重新连接' : '重试'),
       status !== 'local' && link()),
@@ -66,7 +66,7 @@ window.__ModuleLoader__.load({
         const disposers = [
           ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: id }, Panel)),
           ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
-            name: 'sidebar.panellist', id, order: 26, label: () => 'DChat Lite'
+            name: 'sidebar.panellist', id, order: 26, label: () => 'DeepChat'
           }, Icon))
         ]
         ctx.on('dispose', () => {

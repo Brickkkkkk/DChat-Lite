@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 "plugins\dchat-lite\skills\dchat-lite\bin\dchat-lite.exe" start
 if errorlevel 1 (
- echo Could not start DChat Lite. See README.md.
+ echo Could not start DeepChat. See README.md.
  pause
  exit /b 1
 )

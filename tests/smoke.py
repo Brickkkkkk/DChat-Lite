@@ -11,6 +11,8 @@ def http(path, headers=None, body=None):
     try:
         conn.request("GET" if body is None else "POST", path, body, headers or {})
         response = conn.getresponse()
+        if response.status in (200, 204, 400):
+            assert response.getheader("Cache-Control") == "no-store"
         return response.status, response.read()
     finally:
         conn.close()
@@ -41,9 +43,15 @@ with tempfile.TemporaryDirectory() as work:
         assert http("/api/state",dict(h, Origin="https://example.invalid"))[0]==403
         data=json.loads(http("/api/state",h)[1])
         assert data["peer"] is None and len(data["me"])==64 and not data["messages"]
+        assert data["pendingCount"] == 0 and data["queueError"] is None
         assert http("/api/state",dict(h,**{"X-DChat-Revision":data["revision"]}))[0]==204
         h.update({"Origin":url, "Content-Type":"application/json"})
         assert http("/api/pair",h,json.dumps({"peer":data["me"]}))[0]==400
+        cancel = json.dumps({"peer":data["me"], "id":"unknown"})
+        assert http("/api/cancel",dict(h, Origin="https://example.invalid"),cancel)[0]==403
+        assert http("/api/cancel",h,cancel)[0]==400
+        assert http("/api/clear",h,json.dumps({"peer":data["me"]}))[0]==400
+        assert not (Path(work)/'.dchat-lite/outbox').exists()
         assert data["cloud"]["url"] is None and not data["cloud"]["busy"]
         assert http("/api/cloud/join", h, json.dumps({"invite":"invalid"}))[0]==400
         assert http("/api/cloud/leave", h,"{}")[0]==400

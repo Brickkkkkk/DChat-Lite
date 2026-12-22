@@ -1,4 +1,4 @@
-# 自建 DChat Lite 私有离线信箱
+# 自建 DeepChat 私有离线信箱
 
 默认 P2P 聊天不需要这一步。两台设备加入同一个信箱后，直发失败时才把加密文字交给 Cloud Run。Firestore 暂存密文，接收端确认后清除消息内容，未收取的消息在 24 小时后停止投递。[Firestore TTL](https://docs.cloud.google.com/firestore/native/docs/ttl) 异步清理过期记录，物理删除可能晚于到期时间。服务能看到设备公钥、通信关系、时间、密文大小等信息，不处理文件或 AI 指令。手机遥控 Codex 与这个信箱无关。
 
@@ -6,7 +6,7 @@
 
 将 `PROJECT_ID` 替换为自己有权管理的 Google Cloud 项目 ID，再把这段话交给 Agent。
 
-> 请按 https://github.com/Brickkkkkk/DChat-Lite/blob/v0.2.0/DEPLOY.md 从 v0.2.0 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
+> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.3.0/DEPLOY.md 从 v0.3.0 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
 
 建议使用独立项目。需要已启用结算，且当前操作者有权限启用 API、管理项目 IAM 和服务账号、部署 Cloud Run 及创建数据库和密钥。部署脚本不会创建项目、绑定结算账号、切换 gcloud 用户或改变默认项目。
 
@@ -17,8 +17,8 @@
 可以使用 [Google Cloud Shell](https://shell.cloud.google.com/) 或装有新版 [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk)、Python 3 和 Bash 的终端。在新目录中取固定版本。
 
 ```sh
-git clone --depth 1 --branch v0.2.0 https://github.com/Brickkkkkk/DChat-Lite.git
-cd DChat-Lite
+git clone --depth 1 --branch v0.3.0 https://github.com/Brickkkkkk/DeepChat.git
+cd DeepChat
 PROJECT_ID=替换成你的项目ID
 ```
 
@@ -44,7 +44,7 @@ bash deploy/cloud.sh deploy "$PROJECT_ID"
 bash deploy/cloud.sh invite "$PROJECT_ID"
 ```
 
-在两端分别打开 DChat Lite → 聊天设置 → 私有离线信箱，粘贴各自的邀请。两人仍需私下交换并核对设备码。验收时让接收方先退出服务，发送一条无敏感信息的测试文字。待显示已暂存后，接收方打开聊天页，选择「立即收取」。不再使用时可在两端选择「退出信箱」。
+在两端分别打开 DeepChat → 聊天设置 → 私有离线信箱，粘贴各自的邀请。两人仍需私下交换并核对设备码。验收时让接收方先退出服务，发送一条无敏感信息的测试文字。待显示已暂存后，接收方打开聊天页，选择「立即收取」。不再使用时可在两端选择「退出信箱」。
 
 最多 20 台设备，单设备每天最多发送 500 条离线消息，每份密文包不超过 8 KiB。另有全局限制。邀请码只授予加入这个信箱的权限。
 

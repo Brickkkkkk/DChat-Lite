@@ -13,5 +13,5 @@ if errorlevel 1 (
  pause
  exit /b 1
 )
-echo Keep this folder and restart DSH. Open DChat Lite in the sidebar.
+echo Keep this folder and restart DSH. Open DeepChat in the sidebar.
 pause

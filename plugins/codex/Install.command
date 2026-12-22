@@ -14,9 +14,9 @@ if [ -z "$cli" ]; then
   exit 1
 fi
 if [ ! -x "./plugins/dchat-lite/bin/dchat-lite" ]; then
-  echo '未找到可执行的 DChat Lite，请解压整个 macOS 插件包后重试。' >&2
+  echo '未找到可执行的 DeepChat，请解压整个 macOS 插件包后重试。' >&2
   exit 1
 fi
 "$cli" plugin marketplace add "$PWD"
 "$cli" plugin add dchat-lite@dchat-local
-echo '已安装。请保留本目录，重新打开桌面端后在新会话中输入「打开 DChat Lite」。'
+echo '已安装。请保留本目录，重新打开桌面端后在新会话中输入「打开 DeepChat」。'

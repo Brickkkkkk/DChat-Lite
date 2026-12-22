@@ -7,7 +7,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || fail '需要 Apple 芯片的 Mac。'
 [[ $# -le 1 ]] || fail 'Usage: bash tools/install-macos.sh [codex|dsh]'
 [[ -n "$HOME" && "$HOME" == /* ]] || fail '未找到当前用户的主目录。'
-version=v0.2.0
+version=v0.3.0
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 release="$root/release"
 files=(Install.command README.md Usage.md)
@@ -34,12 +34,12 @@ case "${1:-codex}" in
     *) fail 'Usage: bash tools/install-macos.sh [codex|dsh]' ;;
 esac
 files+=("$binary")
-name="DChat-Lite-$target-Mac-arm64"
+name="DeepChat-$target-Mac-arm64"
 asset="$name.zip"
 digest="$(awk -v file="$asset" 'NF==2 && $2==file { print $1 }' "$release/SHA256SUMS")"
 [[ "$digest" =~ ^[a-f0-9]{64}$ ]] || fail "校验清单缺失或重复：$asset"
 
-parent="$HOME/Library/Application Support/DChat Lite/$version"
+parent="$HOME/Library/Application Support/DeepChat/$version"
 mkdir -p "$parent"
 parent="$(cd "$parent" && pwd -P)"
 destination="$parent/$target"
@@ -53,7 +53,7 @@ if [[ "$target" == Codex ]]; then
         [[ "$registered" == "$destination" ]] || fail "已有其他 dchat-local 市场，未更改：$registered"
         plugins="$("$cli" plugin list)"
         if grep -Eq '^dchat-lite@dchat-local[[:space:]]+installed' <<< "$plugins"; then
-            printf 'DChat Lite 已安装，未覆盖现有插件。\n'
+            printf 'DeepChat 已安装，未覆盖现有插件。\n'
             exit 0
         fi
     fi
@@ -61,7 +61,7 @@ else
     profile="${DSH_HOME:-$HOME/.dsh}/profiles/desktop"
     [[ -f "$profile/package.json" ]] || fail '请先启动一次 DSH 桌面版，再完全退出并重试。'
     if grep -Fq '"dsh-plugin-dchat-lite"' "$profile/package.json"; then
-        fail 'DSH 已注册 DChat Lite，未覆盖现有插件。'
+        fail 'DSH 已注册 DeepChat，未覆盖现有插件。'
     fi
 fi
 
@@ -73,7 +73,7 @@ if [[ -f "$release/$asset" ]]; then
     cp "$release/$asset" "$archive"
 else
     /usr/bin/curl --fail --location --show-error --silent --retry 2 --proto '=https' --proto-redir '=https' \
-        --output "$archive" "https://github.com/Brickkkkkk/DChat-Lite/releases/download/$version/$asset"
+        --output "$archive" "https://github.com/Brickkkkkk/DeepChat/releases/download/$version/$asset"
 fi
 actual="$(/usr/bin/shasum -a 256 < "$archive" | awk '{print $1}')"
 [[ "$actual" == "$digest" ]] || fail '安装包 SHA-256 不符，安装已停止。'

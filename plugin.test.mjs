@@ -5,6 +5,27 @@ import { syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
 import vm from 'node:vm'
 
+test('DeepChat uses the existing DChat Lite host identifiers for upgrades', () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const json = path => JSON.parse(read(path))
+  const pkg = json('package.json')
+  assert.equal(pkg.name, 'dsh-plugin-dchat-lite')
+  assert.equal(pkg.homepage, 'https://github.com/Brickkkkkk/DeepChat#readme')
+  for (const language of ['en', 'zh']) {
+    assert.match(json(`locale/${language}.json`).meta.title, /^DeepChat\b/)
+  }
+  for (const [host, manifest] of [['codex', '.codex-plugin'], ['workbuddy', '.codebuddy-plugin']]) {
+    const base = `plugins/${host}/plugins/dchat-lite`
+    const plugin = json(`${base}/${manifest}/plugin.json`)
+    assert.equal(plugin.version, pkg.version)
+    assert.equal(plugin.name, 'dchat-lite')
+    assert.match(plugin.description, /DeepChat/)
+    const skill = read(`${base}/skills/dchat-lite/SKILL.md`)
+    assert.match(skill, /^description: .*DeepChat.*DChat Lite/m)
+    assert.match(skill, /\bdchat_open\b/)
+  }
+})
+
 test('DSH sidebar and private panel are registered without loading a conversation', () => {
   const slots = new Map()
   let shutdown
@@ -32,7 +53,7 @@ test('DSH sidebar and private panel are registered without loading a conversatio
     window: { __ModuleLoader__: loader }
   })
   assert.equal(slots.get('sidebar.panellist').spec.id, slots.get('main').spec.key)
-  assert.equal(slots.get('sidebar.panellist').spec.label(), 'DChat Lite')
+  assert.equal(slots.get('sidebar.panellist').spec.label(), 'DeepChat')
   shutdown()
   assert.equal(slots.size, 0)
 })

@@ -48,7 +48,8 @@ async fn offline_pair() -> Result<()> {
     a.pair(&bid)?;
     b.pair(&aid)?;
     assert!(a.view()["cloud"]["url"].is_null());
-    assert!(a.send(&bid, "P2P only".into()).await.is_err());
+    a.send(&bid, "P2P only".into()).await?;
+    assert_eq!(a.view()["pendingCount"], 1);
     let invite = mint()?;
     a.join(invite.clone()).await?;
     assert_eq!(fs::read_to_string(a.dir.join("mailbox"))?, url);
@@ -68,6 +69,12 @@ async fn offline_pair() -> Result<()> {
     assert_eq!(b.view()["cloud"]["url"], url);
     b.poll().await?;
     assert_eq!(b.view()["messages"][0]["text"], text);
+    assert_eq!(b.view()["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        a.view()["pendingCount"],
+        1,
+        "joining a mailbox cannot upload a local draft"
+    );
     assert!(!b.view()["online"].as_bool().unwrap());
     drop(b);
     let b = Chat::open(dir.clone())?;

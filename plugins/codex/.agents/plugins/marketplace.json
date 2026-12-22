@@ -1,6 +1,6 @@
 {
   "name": "dchat-local",
-  "interface": {"displayName": "DChat 本地插件"},
+  "interface": {"displayName": "DeepChat 本地插件"},
   "plugins": [
     {
       "name": "dchat-lite",

@@ -1,15 +1,17 @@
-# DChat Lite · DeepSeek Harness
+# DeepChat · DeepSeek Harness
 
 在本机 DSH 侧边栏打开双人文字私聊。双方各安装一份，互换设备码，默认通过 P2P 收发消息，也可选用自建离线信箱。插件按需启动本地程序，没有为 AI 注册读写私信的工具。
 
 ## 从 ZIP 安装
 
 1. 先启动一次桌面版 DeepSeek Harness 初始化配置，然后完全退出。
-2. 在 [GitHub Releases](https://github.com/Brickkkkkk/DChat-Lite/releases) 下载与系统匹配的 **DSH** 安装包。如果已经拿到本地 ZIP 文件，可直接使用。请把整个 ZIP 解压至固定位置，并保留解压目录。
-3. Apple 芯片 Mac 运行 `Install.command`，Windows x64 运行 `Install-Windows.cmd`（需可用的 DSH CLI）。插件安装脚本只使用解压后的本地文件。重启 DSH，在左侧导航选择 **DChat Lite**。
+2. 在 [GitHub Releases](https://github.com/Brickkkkkk/DeepChat/releases) 下载与系统匹配的 `DeepChat-DSH-Mac-arm64.zip` 或 `DeepChat-DSH-Windows-x64.zip`。请把整个 ZIP 解压至固定位置，并保留解压目录。
+3. Apple 芯片 Mac 运行 `Install.command`，Windows x64 运行 `Install-Windows.cmd`（需可用的 DSH CLI）。插件安装脚本只使用解压后的本地文件。重启 DSH，在左侧导航选择 **DeepChat**。
 4. 各自在自己的私聊页面复制设备码，通过已核对身份的渠道互换，然后分别粘贴对方的码。请在私聊面板输入消息，避免发到 AI 提示框。若内嵌页受限，可点“在浏览器打开”，或在本机访问 `http://127.0.0.1:17643/`。
 
-同一台设备上的适配客户端会共用本地服务。关闭面板不会停止服务。共享电脑的其他进程、浏览器操作工具及屏幕共享可能看到私聊，请留意端侧权限。Lite 与旧版 DChat 分开配对，彼此不互通。
+DeepChat 沿用 DChat Lite 的插件标识和设备配对，与更早的 DChat 分开配对。默认模式下，本机加密保存最多 100 条待发消息，即使重启也会保留。双方同时打开私聊页并连接后自动发送。
+
+同一台设备上的适配客户端会共用本地服务。关闭面板不会停止服务。共享电脑的其他进程、浏览器操作工具及屏幕共享可能看到私聊，请留意端侧权限。
 
 ## 从仓库开发或用命令安装
 

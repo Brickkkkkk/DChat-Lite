@@ -1,15 +1,15 @@
 {
   "name": "dsh-plugin-dchat-lite",
-  "version": "0.2.0",
-  "description": "A DeepSeek Harness sidebar for one-to-one text chat between two paired devices. P2P by default with an optional self-hosted offline mailbox.",
+  "version": "0.3.0",
+  "description": "DeepChat adds one-to-one P2P chat to the DeepSeek Harness sidebar, with an encrypted local outbox and an optional self-hosted mailbox.",
   "author": "Brickkkkkk",
-  "homepage": "https://github.com/Brickkkkkk/DChat-Lite#readme",
+  "homepage": "https://github.com/Brickkkkkk/DeepChat#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Brickkkkkk/DChat-Lite.git"
+    "url": "git+https://github.com/Brickkkkkk/DeepChat.git"
   },
   "bugs": {
-    "url": "https://github.com/Brickkkkkk/DChat-Lite/issues"
+    "url": "https://github.com/Brickkkkkk/DeepChat/issues"
   },
   "type": "module",
   "main": "./index.js",
@@ -42,7 +42,7 @@
     "check": "node --check index.js && node --check client.js"
   },
   "keywords": [
-    "dsh-plugin", "deepseek-harness", "dsh", "dchat-lite", "sidebar", "chat",
+    "dsh-plugin", "deepseek-harness", "dsh", "deepchat", "dchat-lite", "sidebar", "chat",
     "codex", "workbuddy", "私聊", "聊天", "private-chat", "p2p", "iroh", "双人私聊", "侧边栏", "点对点"
   ]
 }

@@ -1,4 +1,4 @@
 interface:
-  display_name: "打开私聊"
-  short_description: "打开 DChat Lite 本机私聊入口，手动配对后即可聊天"
+  display_name: "打开 DeepChat"
+  short_description: "打开 DeepChat 本机私聊入口，手动配对后即可聊天"
   default_prompt: "用 $dchat-lite 启动私聊，只返回入口链接。"

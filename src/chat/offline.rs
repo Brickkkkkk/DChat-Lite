@@ -168,7 +168,7 @@ impl Chat {
                 }
                 let mut r = self.room.lock().unwrap();
                 ensure!(r.cloud.epoch == epoch && r.peer == Some(peer), "绑定已变更");
-                r.receive(packet.id.to_string(), text, at);
+                self.receive(&mut r, packet.id.to_string(), text, at)?;
                 ids.push(packet.id);
             }
             if !ids.is_empty() {

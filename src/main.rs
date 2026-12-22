@@ -101,6 +101,17 @@ struct Peer {
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Cancel {
+    peer: String,
+    id: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Clear {
+    peer: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SendText {
     peer: String,
     text: String,
@@ -135,6 +146,7 @@ fn routes(st: App) -> Router {
             "/api/state",
             get(
                 |State(s): State<App>, h: axum::http::HeaderMap| async move {
+                    s.chat.panel_poll();
                     if h.get("x-dchat-visible").is_some_and(|v| v == "1") {
                         s.chat.check_mail();
                     }
@@ -159,6 +171,12 @@ fn routes(st: App) -> Router {
             }),
         )
         .route("/api/send", post(send))
+        .route(
+            "/api/cancel",
+            post(|State(s): State<App>, Json(p): Json<Cancel>| async move {
+                result(s.chat.cancel(&p.peer, &p.id))
+            }),
+        )
         .route(
             "/api/cloud/join",
             post(|State(s): State<App>, Json(p): Json<Join>| async move {
@@ -194,9 +212,8 @@ fn routes(st: App) -> Router {
         )
         .route(
             "/api/clear",
-            post(|State(s): State<App>, Json(_): Json<Value>| async move {
-                s.chat.clear();
-                result(Ok(()))
+            post(|State(s): State<App>, Json(p): Json<Clear>| async move {
+                result(s.chat.clear_for(p.peer.as_deref()))
             }),
         )
         .route(
@@ -325,10 +342,13 @@ fn main() -> Result<()> {
                     &format!("X-DChat: 1\r\nOrigin: {ORIGIN}\r\nX-Stop-Key: {token}\r\n"),
                 )?;
             }
-            println!("已停止本机 DChat Lite")
+            println!("已停止本机 DeepChat")
         }
         Some("mcp") => mcp::run()?,
-        _ => println!("DChat Lite 0.2.0  |  start / stop / mcp / serve"),
+        _ => println!(
+            "DeepChat {}  |  start / stop / mcp / serve",
+            env!("CARGO_PKG_VERSION")
+        ),
     }
     Ok(())
 }
