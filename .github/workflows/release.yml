@@ -22,14 +22,14 @@ jobs:
       - id: source
         run: |
           set -euo pipefail
-          if test -f DeepChat-v0.4.0-source.zip; then
-            echo 'f52ed7c6b757c89d5d1c95fe9ef817a10413283202ffb4bc842ac47ae4aa46ba  DeepChat-v0.4.0-source.zip' | sha256sum -c -
-            unzip -oq DeepChat-v0.4.0-source.zip
-            git rm DeepChat-v0.4.0-source.zip
+          if test -f DeepChat-v0.5.0-source.zip; then
+            echo '268626767089e7125f809c0dfc49d7643cf22fe4a627d2786eb6c802bfd1011c  DeepChat-v0.5.0-source.zip' | sha256sum -c -
+            unzip -oq DeepChat-v0.5.0-source.zip
+            git rm DeepChat-v0.5.0-source.zip
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add -A
-            git commit -m 'Add Android agent contacts, desktop pairing, balance adapters and the jellyfish icon'
+            git commit -m 'Add invitation-only registration, confirmed friends and enrollment limits'
             git push origin HEAD:main
           fi
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -130,14 +130,20 @@ jobs:
           chmod 644 bin/dchat-lite.exe
           python3 tools/package.py bin/dchat-lite bin/dchat-lite.exe
           (cd release && sha256sum -c SHA256SUMS)
-          # The maintainer attaches the signed Android release separately.
+      - name: Verify and carry forward the existing signed Android client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.4.0 --pattern DeepChat-Android-0.4.0.apk --dir release
           echo 'a0f8aa0b6a0e38f128a3c60e600a585ea9e4179ced6d10670bc83f253aa07683  DeepChat-Android-0.4.0.apk' >> release/SHA256SUMS
+          (cd release && sha256sum -c SHA256SUMS)
       - name: Publish the installable Git package, plugin index and release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.4.0
+          tag=v0.5.0
           if git ls-remote --exit-code --tags origin refs/tags/$tag; then
             echo 'Existing release tag left untouched.' >&2
             exit 1
@@ -152,4 +158,4 @@ jobs:
           git tag "$tag"
           git push --atomic origin HEAD:main "refs/tags/$tag"
           gh release create "$tag" --verify-tag --title "DeepChat $tag" \
-            --notes-file RELEASE.md release/*.zip release/SHA256SUMS
+            --notes-file RELEASE.md release/*.zip release/DeepChat-Android-0.4.0.apk release/SHA256SUMS
