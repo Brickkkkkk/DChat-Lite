@@ -10,32 +10,8 @@ permissions:
 
 concurrency: dchat-release
 jobs:
-  source:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    outputs:
-      commit: ${{ steps.source.outputs.commit }}
-    steps:
-      - uses: actions/checkout@v5
-      - id: source
-        run: |
-          set -euo pipefail
-          if test -f DChat-Lite-source.zip; then
-            echo '2c466574f91abfd12de137be9b00db0f5a3e2f347569a88bff69c43cb0386f3d  DChat-Lite-source.zip' | sha256sum -c -
-            unzip -oq DChat-Lite-source.zip
-            git rm DChat-Lite-source.zip
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add -A
-            git commit -m 'Import verified DChat Lite source and installers'
-            git push origin HEAD:main
-          fi
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
   native:
-    needs: source
+    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -49,9 +25,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.source.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Build and test from Cargo.lock
@@ -62,6 +37,27 @@ jobs:
           cargo +stable build --locked --release
           cargo +stable test --locked --release
           python tests/smoke.py target/release/${{ matrix.file }}
+      - name: Test WorkBuddy installation in an isolated Windows profile
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:USERPROFILE = Join-Path $env:RUNNER_TEMP 'test-profile'
+          $null = New-Item -ItemType Directory -Force (Join-Path $env:USERPROFILE '.workbuddy')
+          $name = 'DChat-Lite-WorkBuddy-Windows-x64'
+          $skillPath = 'plugins/dchat-lite/skills/dchat-lite'
+          $folder = Join-Path $env:RUNNER_TEMP $name
+          $null = New-Item -ItemType Directory -Force "$folder/$skillPath/bin"
+          Copy-Item "plugins/workbuddy/$skillPath/SKILL.md" "$folder/$skillPath/"
+          Copy-Item 'target/release/dchat-lite.exe' "$folder/$skillPath/bin/"
+          $null = New-Item -ItemType Directory -Force release
+          $zip = Join-Path $PWD "release/$name.zip"
+          python -m zipfile -c "$zip" "$folder"
+          $digest = (Get-FileHash $zip -Algorithm SHA256).Hash
+          "$digest  $name.zip" | Set-Content release/SHA256SUMS -Encoding ASCII
+          & ./tools/install-windows.ps1 -Target WorkBuddy
+          $installed = Join-Path $env:USERPROFILE '.workbuddy/skills/dchat-lite'
+          if ((Get-FileHash "$installed/bin/dchat-lite.exe").Hash -ne (Get-FileHash 'target/release/dchat-lite.exe').Hash) { throw 'Installed binary mismatch' }
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.os }}
@@ -70,15 +66,13 @@ jobs:
           retention-days: 2
 
   release:
-    needs: [source, native]
+    needs: native
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.source.outputs.commit }}
       - uses: actions/download-artifact@v4
         with:
           pattern: native-*
