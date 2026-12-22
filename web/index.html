@@ -29,15 +29,25 @@
     <symbol id="close" viewBox="0 0 24 24">
       <path d="M6 6l12 12M6 18 18 6"/>
     </symbol>
+    <symbol id="people" viewBox="0 0 24 24">
+      <circle cx="9" cy="8" r="3.5"/>
+      <path d="M2 20v-1c0-3 2.8-5 7-5s7 2 7 5v1M15 5a3.5 3.5 0 0 1 0 6.5M17 14c3.2.5 5 2.5 5 5v1"/>
+    </symbol>
+    <symbol id="cycle" viewBox="0 0 24 24">
+      <path d="M20 4v5h-5M4 20v-5h5M4 9a8.5 8.5 0 0 1 15.8-.6M20 15a8.5 8.5 0 0 1-15.8.6"/>
+    </symbol>
   </svg>
 
   <main id="app">
     <header>
       <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg></div>
       <div class="heading">
-        <h1 id="title">DeepChat</h1>
+        <h1 id="title" dir="auto">DeepChat</h1>
         <p id="connection" role="status">正在连接本机服务…</p>
       </div>
+      <button type="button" id="friends" aria-haspopup="dialog" aria-controls="contacts" disabled>
+        <svg aria-hidden="true"><use href="#people"/></svg>好友<span id="requestCount" hidden></span>
+      </button>
       <button type="button" id="cover" class="icon" title="遮住页面 (Esc)" aria-label="遮住页面">
         <svg aria-hidden="true"><use href="#hide"/></svg>
       </button>
@@ -52,22 +62,29 @@
     </section>
 
     <section id="setup" class="scroll" hidden>
-      <form id="pairForm" autocomplete="off">
-        <h2>交换设备码</h2>
-        <p class="intro">把你的码发给对方，再填入对方的码。双方都确认后就能聊天。</p>
-        <div class="line">
-          <label for="mine">我的设备码</label>
-          <button class="link" type="button" data-copy="mine">
-            <svg aria-hidden="true"><use href="#copy"/></svg>复制
-          </button>
-        </div>
-        <output id="mine" class="code" tabindex="0"></output>
-        <label for="theirs">对方的设备码</label>
-        <textarea id="theirs" rows="3" placeholder="粘贴对方的 64 位设备码" spellcheck="false" autocapitalize="none" autocorrect="off" required></textarea>
-        <p role="alert" id="pairError" class="error" hidden></p>
-        <button id="pair" class="primary" type="submit" disabled>确认配对</button>
-        <p class="fine">各插件共用配对。已收发的记录只留在内存中，本机待发消息加密保存，最多 100 条。默认通过 iroh 发现对方，必要时使用中继。可在聊天设置中加入私有离线信箱。</p>
-      </form>
+      <div class="setupBody">
+        <button id="getStarted" type="button" aria-haspopup="dialog" aria-controls="contacts">
+          <svg aria-hidden="true"><use href="#people"/></svg>
+          <span><strong id="accountTitle">邀请注册</strong><small id="accountHint">注册后用好友码添加联系人</small></span>
+          <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
+        </button>
+        <form id="pairForm" autocomplete="off">
+          <h2>直接配对</h2>
+          <p class="intro">把你的码发给对方，再填入对方的码。双方都确认后就能聊天。</p>
+          <div class="line">
+            <label for="mine">我的设备码</label>
+            <button class="link" type="button" data-copy="mine">
+              <svg aria-hidden="true"><use href="#copy"/></svg>复制
+            </button>
+          </div>
+          <output id="mine" class="code" tabindex="0"></output>
+          <label for="theirs">对方的设备码</label>
+          <textarea id="theirs" rows="3" placeholder="粘贴对方的 64 位设备码" spellcheck="false" autocapitalize="none" autocorrect="off" required></textarea>
+          <p role="alert" id="pairError" class="error" hidden></p>
+          <button id="pair" class="primary" type="submit" disabled>确认配对</button>
+          <p class="fine">直接配对无需注册，各插件共用。已收发的记录只留在内存中，本机待发消息加密保存，最多 100 条。默认通过 iroh 发现对方，必要时使用中继。</p>
+        </form>
+      </div>
     </section>
 
     <section id="chat" hidden>
@@ -114,14 +131,14 @@
       <p class="fine">中继转发加密流量。设备管理员可能看到屏幕、输入内容和本机流量。消息不会自动发给 AI，授权 AI 查看页面时，聊天内容可能可见。</p>
       <details id="mailbox">
         <summary>私有离线信箱 <small id="mailboxMode"></small></summary>
-        <p>双方各用一份邀请加入同一信箱，仍需交换设备码。新消息优先点对点发送，发不出时将加密文字暂存到信箱，最长 24 小时。已有的本机待发消息不会上传。</p>
+        <p>双方分别加入同一信箱。注册后还需互加好友，才能离线留言。新消息优先直发，发不出时将加密文字暂存到信箱，最长 24 小时。已有的本机待发消息不会上传。</p>
         <div id="joinPane">
           <label for="invite">粘贴一次性邀请</label>
           <input id="invite" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" maxlength="2048" placeholder="dchat-invite-v1.…">
         </div>
         <div id="joinedPane" hidden>
           <output id="mailboxHost" class="code"></output>
-          <p>配对后，聊天页可见时每分钟自动收取。</p>
+          <p>聊天页可见时每分钟收取当前对话的留言。</p>
           <div class="line">
             <button type="button" class="link" id="checkMail">立即收取</button>
             <button type="button" class="link danger" id="leave">退出信箱</button>
@@ -140,6 +157,81 @@
       <button type="button" class="action" id="cancel">取消</button>
     </div>
     <p id="actionError" class="error" role="alert" hidden></p>
+  </dialog>
+
+  <dialog id="contacts" aria-labelledby="contactsTitle">
+    <div class="line">
+      <h2 id="contactsTitle">好友</h2>
+      <button type="button" id="sync" class="icon" title="刷新好友和申请" aria-label="刷新好友和申请">
+        <svg aria-hidden="true"><use href="#cycle"/></svg>
+      </button>
+      <button type="button" id="hideContacts" class="icon" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <p id="contactStatus" role="status" hidden></p>
+    <p id="contactError" class="error" role="alert" hidden></p>
+    <form id="profileForm" autocomplete="off" hidden>
+      <p id="profileHint"></p>
+      <label for="nickname">昵称</label>
+      <input id="nickname" type="text" spellcheck="false" placeholder="1 至 20 个字" required>
+      <div id="newAccount">
+        <label for="ticket">一次性邀请</label>
+        <input type="password" id="ticket" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" maxlength="2048" placeholder="粘贴管理员发来的完整邀请">
+        <div id="ticketPreview" hidden>
+          <div class="line">
+            <span>请向管理员核对信箱地址</span>
+            <button id="replaceTicket" type="button" class="link">更换</button>
+          </div>
+          <output id="ticketHost" class="code"></output>
+        </div>
+      </div>
+      <p id="profilePrivacy">好友码无法公开搜索。昵称会显示给申请双方和好友，信箱管理员可见昵称、设备码和好友关系。</p>
+      <button id="saveProfile" class="primary" type="submit">注册并加入信箱</button>
+      <button id="cancelEdit" class="action" type="button" hidden>返回</button>
+    </form>
+    <div id="addressBook" hidden>
+      <div id="profileCard">
+        <div class="line">
+          <strong id="myName" dir="auto"></strong>
+          <button id="editName" type="button" class="link">改名</button>
+        </div>
+        <div class="line">
+          <div>
+            <span>我的好友码</span>
+            <output id="friendCode" tabindex="0" aria-label="我的好友码"></output>
+          </div>
+          <button type="button" class="link" data-copy="friendCode"><svg aria-hidden="true"><use href="#copy"/></svg>复制</button>
+        </div>
+      </div>
+      <form id="addForm" autocomplete="off">
+        <label for="codeEntry">添加好友</label>
+        <div class="line">
+          <input id="codeEntry" type="text" spellcheck="false" autocapitalize="none" autocorrect="off" required placeholder="对方的 16 位好友码">
+          <button class="primary" type="submit" id="ask">申请</button>
+        </div>
+        <p>仅可添加同一信箱内的用户。请私下核对身份。</p>
+      </form>
+      <section id="inbound" hidden>
+        <h3>收到的申请</h3>
+        <ul id="incoming"></ul>
+      </section>
+      <section>
+        <h3 id="friendsTitle">我的好友</h3>
+        <ul id="connections"></ul>
+        <p id="friendsHint"></p>
+      </section>
+      <section id="outbound" hidden>
+        <h3>已发出的申请</h3>
+        <ul id="outgoing"></ul>
+      </section>
+    </div>
+    <div id="removePane" hidden>
+      <strong id="removeName" dir="auto"></strong>
+      <output class="code" id="removePeer"></output>
+      <p>将解除双方好友关系，清除与此人的本机聊天记录并取消待发消息。如已直接配对同一设备，也会解除该配对。已发出的消息无法撤回。</p>
+      <button type="button" id="doRemove" class="primary danger">删除好友</button>
+      <button type="button" id="keepFriend" class="action">取消</button>
+    </div>
+    <button type="button" id="backToPair" class="action" hidden>返回直接配对</button>
   </dialog>
 
   <section id="covered" class="center" hidden>

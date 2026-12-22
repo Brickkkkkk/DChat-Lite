@@ -82,7 +82,8 @@ impl Chat {
     fn commit(&self, r: &mut Room, next: Snapshot) -> Result<()> {
         r.readable()?;
         let peer = r.peer.context("请先配对")?;
-        if storage::save(&self.dir, &self.secret, &peer, &next).is_err() {
+        let dir = self.queue_dir(r, peer)?;
+        if storage::save(&dir, &self.secret, &peer, &next).is_err() {
             r.queue_error = Some(QueueError::Write);
             r.revision += 1;
             anyhow::bail!("{WRITE_ERROR}");
@@ -128,11 +129,16 @@ impl Chat {
         r.messages.retain(|m| !m.mine || m.id != id);
         Ok(())
     }
-    pub(super) fn clear_locked(&self, r: &mut Room, unpair: bool) -> Result<()> {
+    fn clear_locked(&self, r: &mut Room) -> Result<()> {
         // Keep only receipt IDs on a normal clear. A retry after a lost ACK
         // must not bring a cleared message back into the conversation.
-        if unpair || r.snapshot.received.is_empty() {
-            storage::remove(&self.dir).context("无法清除待发队列，本机记录已保留")?;
+        if r.snapshot.received.is_empty() {
+            if let Some(peer) = r.peer {
+                storage::remove(&self.queue_dir(r, peer)?)
+                    .context("无法清除待发队列，本机记录已保留")?;
+            } else if r.base.is_none() {
+                storage::remove(&self.dir).context("无法清除本机旧队列")?;
+            }
             r.snapshot = Snapshot::default();
         } else if !r.snapshot.pending.is_empty() {
             let next = Snapshot {
@@ -151,7 +157,7 @@ impl Chat {
     }
     #[cfg(test)]
     pub fn clear(&self) -> Result<()> {
-        self.clear_locked(&mut self.room.lock().unwrap(), false)
+        self.clear_locked(&mut self.room.lock().unwrap())
     }
     pub fn clear_for(&self, peer: Option<&str>) -> Result<()> {
         let mut r = self.room.lock().unwrap();
@@ -159,7 +165,7 @@ impl Chat {
             r.peer.as_ref().map(code).as_deref() == peer,
             "绑定已变更，请刷新"
         );
-        self.clear_locked(&mut r, false)
+        self.clear_locked(&mut r)
     }
     // Record only a bounded set of IDs, never received text. An ACK lost to
     // disconnection can then be repeated without displaying the message twice.

@@ -1,8 +1,10 @@
-//! One contact, one bounded in-memory conversation. No agent or filesystem commands.
+//! One selected peer at a time, with isolated conversations and encrypted outboxes.
+mod directory;
 #[cfg(test)]
 mod local_tests;
 mod offline;
 mod outbox;
+mod rooms;
 mod storage;
 use anyhow::{ensure, Context, Result};
 use iroh::{
@@ -59,6 +61,10 @@ struct Snapshot {
 }
 struct Room {
     cloud: offline::Cloud,
+    directory: directory::Directory,
+    // Only the manually paired P2P peer is resumed before directory refresh.
+    base: Option<PublicKey>,
+    parked: VecDeque<(PublicKey, VecDeque<Message>)>,
     snapshot: Snapshot,
     in_flight: Option<String>,
     queue_error: Option<outbox::QueueError>,
@@ -161,6 +167,9 @@ impl Chat {
             panel_until: watch::channel(tokio::time::Instant::now()).0,
             room: Mutex::new(Room {
                 cloud,
+                directory: Default::default(),
+                base: peer,
+                parked: VecDeque::new(),
                 snapshot,
                 queue_error,
                 in_flight: None,
@@ -186,19 +195,26 @@ impl Chat {
         Some(json!({
             "me":code(&self.secret.public()),"peer":r.peer.as_ref().map(code),
             "pendingCount":r.snapshot.pending.len(),"queueError":r.queue_error.map(outbox::QueueError::message),
-            "cloud":r.cloud.view(),"online":r.live().is_some(),"messages":r.messages,"revision":tag
+            "cloud":r.cloud.view(),"directory":r.directory.view(),
+            "online":r.live().is_some(),"messages":r.messages,"revision":tag
         }))
     }
     pub fn pair(&self, raw: &str) -> Result<()> {
         let pk = key(raw).map_err(|_| anyhow::anyhow!("请粘贴对方完整的 64 位设备码"))?;
         ensure!(pk != self.secret.public(), "不能绑定自己的设备码");
         let mut r = self.room.lock().unwrap();
-        ensure!(r.peer.is_none(), "已有绑定，请先刷新并确认");
+        ensure!(
+            r.peer.is_none() && r.base.is_none() && r.directory.active.is_none(),
+            "已有绑定，请先刷新并确认"
+        );
         ensure!(
             !self.dir.join("outbox").exists(),
             "发现旧待发队列，请检查配对文件"
         );
         private_file(&self.dir.join("peer"), code(&pk).as_bytes()).context("无法保存配对信息")?;
+        // A manual pairing starts a fresh conversation, never an inactive cloud chat.
+        r.parked.retain(|(peer, _)| *peer != pk);
+        r.base = Some(pk);
         r.peer = Some(pk);
         r.cloud.contact_changed();
         r.revision += 1;
@@ -207,18 +223,13 @@ impl Chat {
     }
     pub fn unpair(&self, raw: &str) -> Result<()> {
         let mut r = self.room.lock().unwrap();
+        ensure!(r.directory.active.is_none(), "请先返回原配对再解除绑定");
+        let original = r.base.context("当前没有手动配对")?;
         ensure!(
-            r.peer.as_ref().map(code).as_deref() == Some(raw),
+            r.peer == Some(original) && code(&original) == raw,
             "绑定已变更，请刷新"
         );
-        self.clear_locked(&mut r, true)?;
-        fs::remove_file(self.dir.join("peer")).context("无法删除本机配对")?;
-        r.drop_connection();
-        r.peer = None;
-        r.cloud.contact_changed();
-        r.revision += 1;
-        self.change.send_replace(None);
-        Ok(())
+        self.forget_locked(&mut r, original)
     }
     pub async fn send(&self, peer: &str, text: String) -> Result<()> {
         ensure!(valid(&text), "请输入 1 至 2000 个字符");
@@ -227,15 +238,13 @@ impl Chat {
             text,
         };
         let at = now();
-        let (conn, mailbox, epoch) = {
+        let (conn, mailbox, epoch, recipient) = {
             let mut r = self.room.lock().unwrap();
-            ensure!(
-                r.peer.as_ref().map(code).as_deref() == Some(peer),
-                "绑定已变更，请刷新"
-            );
+            let recipient = r.peer.context("请先选择联系人")?;
+            ensure!(code(&recipient) == peer, "绑定已变更，请刷新");
             r.readable()?;
             let conn = r.live().cloned();
-            let Some((mailbox, epoch)) = r.cloud.snapshot() else {
+            let Some((mailbox, epoch)) = r.cloud.snapshot().filter(|_| r.mail_allowed()) else {
                 return self.enqueue(&mut r, wire, at);
             };
             ensure!(
@@ -249,7 +258,7 @@ impl Chat {
                 at,
                 status: "sending",
             });
-            (conn, mailbox, epoch)
+            (conn, mailbox, epoch, recipient)
         };
         let direct = if let Some(conn) = conn {
             matches!(timeout(DEADLINE, send_wire(&conn, &wire)).await, Ok(Ok(())))
@@ -264,10 +273,11 @@ impl Chat {
                 .map(|_| "queued")
         };
         let mut r = self.room.lock().unwrap();
-        if let Some(m) = r.messages.iter_mut().find(|m| m.mine && m.id == wire.id) {
-            m.status = result.as_ref().copied().unwrap_or("failed");
-            r.revision += 1;
-        }
+        r.finish_send(
+            recipient,
+            &wire.id,
+            result.as_ref().copied().unwrap_or("failed"),
+        );
         result.map(|_| ())
     }
     // A background panel polls every 15s. Suspend P2P when all panels stop

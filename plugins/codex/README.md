@@ -11,6 +11,8 @@ codex plugin add dchat-lite@dchat-local
 
 DeepChat 沿用 DChat Lite 的插件标识和设备配对。默认通过 P2P 聊天。对方未连接时，本机加密保存最多 100 条待发消息，即使重启也会保留。双方同时打开私聊页并连接后自动发送。
 
+也可以点「好友」，使用同一私有信箱管理员分别签发的邀请注册。交换 16 位好友码，一人申请，另一人核对身份后同意。不要将邀请或私信粘贴到 AI 对话中。旧设备请在设置昵称前收完信箱里的旧留言。
+
 想让手机上看到的任务回复更短，可在任务开头输入 `$mobile-brief`，或明确要求「手机简报模式」。手机遥控沿用官方 [远程连接](https://learn.chatgpt.com/docs/remote-connections)，单独配对。技能只影响回复风格和按需查阅策略，无法限制客户端渲染历史。已有长对话可另开短任务。
 
 如不想经过 AI，进入本目录执行 `./plugins/dchat-lite/bin/dchat-lite start`，手动打开上述网址。仅当要关闭本机所有 DeepChat 入口时执行 `./plugins/dchat-lite/bin/dchat-lite stop`。卸载依次运行 `codex plugin remove dchat-lite@dchat-local` 和 `codex plugin marketplace remove dchat-local`。

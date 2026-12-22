@@ -10,6 +10,8 @@
 
 DeepChat 沿用 DChat Lite 的插件标识 `dchat-lite` 和设备配对。默认通过 P2P 聊天。对方未连接时，本机加密保存最多 100 条待发消息，即使重启也会保留。双方同时打开私聊页并连接后自动发送。
 
+也可以点「好友」，使用同一私有信箱管理员分别签发的邀请注册。交换 16 位好友码，一人申请，另一人核对身份后同意。不要将邀请或私信粘贴到 AI 对话中。旧设备请在设置昵称前收完信箱里的旧留言。
+
 如不想经过 AI，在本目录用 PowerShell 运行 `& ".\plugins\dchat-lite\skills\dchat-lite\bin\dchat-lite.exe" start`，手动打开上述网址。仅当要关闭本机所有 DeepChat 入口时，把命令末尾的 `start` 换成 `stop`。卸载时在相应的插件、技能或连接器列表中移除。
 
 [WorkBuddy 内置浏览器说明](https://www.workbuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Right-Sidebar)

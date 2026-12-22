@@ -149,6 +149,7 @@ fn routes(st: App) -> Router {
                     s.chat.panel_poll();
                     if h.get("x-dchat-visible").is_some_and(|v| v == "1") {
                         s.chat.check_mail();
+                        s.chat.check_directory();
                     }
                     let known = h.get("x-dchat-revision").and_then(|v| v.to_str().ok());
                     match s.chat.delta(known) {
@@ -171,6 +172,22 @@ fn routes(st: App) -> Router {
             }),
         )
         .route("/api/send", post(send))
+        .route(
+            "/api/contacts/{action}",
+            post(
+                |State(s): State<App>,
+                 axum::extract::Path(action): axum::extract::Path<String>,
+                 Json(data): Json<Value>| async move {
+                    // A closed tab must not abandon an in-flight registration.
+                    result(
+                        tokio::spawn(async move { s.chat.contacts(&action, data).await })
+                            .await
+                            .context("好友操作中断")
+                            .and_then(|r| r),
+                    )
+                },
+            ),
+        )
         .route(
             "/api/cancel",
             post(|State(s): State<App>, Json(p): Json<Cancel>| async move {

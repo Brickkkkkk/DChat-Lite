@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "dchat-lite",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "source": "./plugins/dchat-lite",
       "description": "DeepChat 双人私聊，双方手动配对。待发消息加密保存在本机。"
     }

@@ -25,20 +25,25 @@ async function readBody(req) {
   return parseJSON(Buffer.concat(bytes))
 }
 
-export function mailboxServer(dispatch) {
+export function mailboxServer(dispatch, clock = Date.now) {
   let requests = 0
+  let enrollments = 0
   let minute
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     try {
       if (req.method === 'GET' && req.url === '/health') return respond(res, 200, { ok: true })
-      const now = Math.floor(Date.now() / 60_000)
+      const now = Math.floor(clock() / 60_000)
       if (minute !== now) {
         minute = now
         requests = 0
+        enrollments = 0
       }
-      if (++requests > 1200) throw new Failure(429, 'rate_limit')
-      const route = /^\/v1\/(enroll|key|send|poll|ack|leave)$/.exec(req.url)
+      const route = /^\/v1\/(enroll|key|send|poll|ack|leave|profile|directory|request|accept|decline|cancel|remove)$/.exec(req.url)
       if (!route || req.method !== 'POST') throw new Failure(404, 'not_found')
+      // Reject bursts before parsing bodies or checking signatures. Separate
+      // the public registration budget so it can't consume the chat budget.
+      if (route[1] === 'enroll' ? ++enrollments > 30 : ++requests > 1200)
+        throw new Failure(429, 'rate_limit')
       const result = await dispatch(route[1], await readBody(req))
       respond(res, 200, result)
     } catch (error) {

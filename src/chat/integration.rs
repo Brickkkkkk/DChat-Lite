@@ -101,6 +101,86 @@ async fn offline_pair() -> Result<()> {
     assert!(a.send(&bid, "deactivated".into()).await.is_err());
     assert!(b.view()["cloud"]["url"].is_null());
     assert!(!dir.join("mailbox").exists());
+
+    // A new device joins with its own one-use invitation. Test the exact
+    // handlers consumed by the panel, including account migration from v0.4.
+    let c = tests::fresh();
+    let d = tests::fresh();
+    let cid = code(&c.secret.public());
+    let did = code(&d.secret.public());
+    let register = mint()?;
+    c.contacts("register", json!({"name":"小丙","invite":register}))
+        .await?;
+    assert!(d
+        .contacts("register", json!({"name":"假冒","invite":register}))
+        .await
+        .is_err());
+    assert!(!d.dir.join("mailbox").exists());
+    assert!(!c.view().to_string().contains(&register));
+    assert_eq!(c.view()["directory"]["me"]["name"], "小丙");
+    assert!(!c.view()["directory"]["busy"].as_bool().unwrap());
+    d.contacts("register", json!({"name":"丁","invite":mint()?}))
+        .await?;
+    a.contacts("refresh", json!({})).await?;
+    assert!(a.view()["directory"]["me"].is_null());
+    a.contacts("profile", json!({"name":"A"})).await?;
+    let acode = a.view()["directory"]["me"]["code"].clone();
+    a.contacts("profile", json!({"name":"新昵称"})).await?;
+    assert_eq!(a.view()["directory"]["me"]["code"], acode);
+    let ccode = c.view()["directory"]["me"]["code"].clone();
+    assert!(a.contacts("request", json!({"code":acode})).await.is_err());
+    a.contacts("request", json!({"code":ccode})).await?;
+    let link_id = a.view()["directory"]["outgoing"][0]["id"].clone();
+    let c_link = json!({"id":link_id,"peer":cid});
+    let a_link = json!({"id":link_id,"peer":aid});
+    assert!(a.contacts("open", c_link.clone()).await.is_err());
+    assert!(a.contacts("accept", c_link.clone()).await.is_err());
+    c.contacts("refresh", json!({})).await?;
+    assert_eq!(c.view()["directory"]["incoming"][0]["name"], "新昵称");
+    c.contacts("accept", a_link.clone()).await?;
+    a.contacts("refresh", json!({})).await?;
+    assert_eq!(a.view()["peer"], bid);
+    assert_eq!(a.view()["pendingCount"], 1);
+    a.contacts("open", c_link.clone()).await?;
+    assert_eq!(a.view()["directory"]["active"], cid);
+    assert_eq!(a.view()["pendingCount"], 0);
+    assert!(a.view()["messages"].as_array().unwrap().is_empty());
+    assert!(a.send(&bid, "wrong room".into()).await.is_err());
+    a.send(&cid, "给丙的离线消息".into()).await?;
+    c.contacts("open", a_link.clone()).await?;
+    c.poll().await?;
+    assert_eq!(c.view()["messages"][0]["text"], "给丙的离线消息");
+    // A second friend can be selected without changing the saved P2P pair.
+    d.contacts("request", json!({"code":acode})).await?;
+    a.contacts("refresh", json!({})).await?;
+    let d_link = json!({"id":a.view()["directory"]["incoming"][0]["id"],"peer":did});
+    a.contacts("accept", d_link.clone()).await?;
+    a.contacts("open", d_link.clone()).await?;
+    assert_eq!(a.view()["peer"], did);
+    assert!(a.view()["messages"].as_array().unwrap().is_empty());
+    a.contacts("open", c_link.clone()).await?;
+    assert_eq!(a.view()["messages"][0]["text"], "给丙的离线消息");
+    assert!(a.unpair(&cid).is_err());
+    let c_dir = c.dir.clone();
+    drop(c);
+    let c = Chat::open(c_dir.clone())?;
+    assert!(c.view()["peer"].is_null());
+    c.contacts("refresh", json!({})).await?;
+    assert_eq!(c.view()["directory"]["me"]["code"], ccode);
+    c.contacts("remove", a_link.clone()).await?;
+    assert!(a.contacts("open", c_link).await.is_err());
+    assert!(a.view()["directory"]["active"].is_null());
+    assert_eq!(a.view()["peer"], bid);
+    assert_eq!(a.view()["pendingCount"], 1);
+    a.contacts("open", d_link).await?;
+    a.contacts("back", json!({})).await?;
+    assert_eq!(a.view()["messages"][0]["text"], "P2P only");
+    // Completing removal on another device cannot silently erase a local
+    // P2P user's queued messages.
+    d.leave().await?;
+    c.leave().await?;
+    fs::remove_dir_all(&c_dir)?;
+    fs::remove_dir_all(&d.dir)?;
     a.leave().await?;
     fs::remove_dir_all(&a.dir)?;
     fs::remove_dir_all(&dir)?;

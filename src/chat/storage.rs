@@ -121,6 +121,19 @@ pub(super) fn save(
         .map_err(|_| anyhow::anyhow!("加密本机待发队列失败"))?;
     let raw = [&[VERSION][..], &nonce, &encrypted].concat();
     ensure!(raw.len() <= MAX_BYTES, "本机待发队列文件过大");
+    if !dir.exists() {
+        #[cfg(unix)]
+        let created = {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(dir)
+        };
+        #[cfg(not(unix))]
+        let created = fs::create_dir(dir);
+        created.context("无法创建本机联系人队列目录")?;
+        if let Some(root) = dir.parent() {
+            sync_dir(root);
+        }
+    }
     let temp = dir.join(TEMP);
     unlink(&temp)?;
     // Write only ciphertext. private_file flushes it to disk before the

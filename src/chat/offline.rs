@@ -4,11 +4,11 @@ use std::time::Instant;
 
 #[derive(Default)]
 pub(super) struct Cloud {
-    mailbox: Option<Mailbox>,
-    busy: bool,
+    pub(super) mailbox: Option<Mailbox>,
+    pub(super) busy: bool,
     status: String,
-    next_check: Option<Instant>,
-    epoch: u64,
+    pub(super) next_check: Option<Instant>,
+    pub(super) epoch: u64,
 }
 
 impl Cloud {
@@ -41,16 +41,24 @@ impl Cloud {
     pub(super) fn contact_changed(&mut self) {
         self.epoch += 1;
         self.next_check = None;
+        if self.mailbox.is_some() {
+            self.status.clear();
+        }
     }
 }
 impl Chat {
-    fn finish(&self, outcome: Result<()>, status: &str) -> Result<()> {
+    pub(super) fn finish(&self, outcome: Result<()>, status: &str) -> Result<()> {
+        self.finish_at(outcome, status, None)
+    }
+    fn finish_at(&self, outcome: Result<()>, status: &str, epoch: Option<u64>) -> Result<()> {
         let mut r = self.room.lock().unwrap();
         r.cloud.busy = false;
-        r.cloud.status = match &outcome {
-            Ok(_) => status.to_string(),
-            Err(e) => e.to_string(),
-        };
+        if epoch.is_none_or(|e| e == r.cloud.epoch) {
+            r.cloud.status = match &outcome {
+                Ok(_) => status.to_string(),
+                Err(e) => e.to_string(),
+            };
+        }
         r.revision += 1;
         outcome
     }
@@ -87,6 +95,7 @@ impl Chat {
             let mut r = self.room.lock().unwrap();
             ensure!(!r.cloud.busy, "请等待信箱操作完成");
             let mailbox = r.cloud.mailbox.clone().context("未启用信箱")?;
+            self.before_leave(&mut r)?;
             fs::remove_file(self.dir.join("mailbox")).context("本机信箱设置删除失败")?;
             r.cloud.mailbox = None;
             r.cloud.contact_changed();
@@ -114,7 +123,7 @@ impl Chat {
         let id = Uuid::parse_str(&wire.id)?;
         let current = || {
             let r = self.room.lock().unwrap();
-            r.peer == Some(peer) && r.cloud.epoch == epoch
+            r.peer == Some(peer) && r.cloud.epoch == epoch && r.mail_allowed()
         };
         ensure!(current(), "绑定已变更");
         let packet = mailbox
@@ -128,7 +137,7 @@ impl Chat {
     pub fn check_mail(self: &Shared) {
         {
             let mut r = self.room.lock().unwrap();
-            if r.peer.is_none()
+            if !r.mail_allowed()
                 || r.cloud.mailbox.is_none()
                 || r.cloud.busy
                 || r.cloud.next_check.is_some_and(|t| t > Instant::now())
@@ -148,6 +157,7 @@ impl Chat {
             ensure!(!r.cloud.busy, "正在收信，请稍候");
             let (mailbox, epoch) = r.cloud.snapshot().context("未启用信箱")?;
             let peer = r.peer.context("请先配对")?;
+            ensure!(r.mail_allowed(), "请先互加好友再通过云端收信");
             r.cloud.busy = true;
             r.cloud.next_check = Some(Instant::now() + Duration::from_secs(60));
             r.revision += 1;
@@ -167,7 +177,10 @@ impl Chat {
                     continue;
                 }
                 let mut r = self.room.lock().unwrap();
-                ensure!(r.cloud.epoch == epoch && r.peer == Some(peer), "绑定已变更");
+                ensure!(
+                    r.cloud.epoch == epoch && r.peer == Some(peer) && r.mail_allowed(),
+                    "绑定已变更"
+                );
                 self.receive(&mut r, packet.id.to_string(), text, at)?;
                 ids.push(packet.id);
             }
@@ -181,6 +194,6 @@ impl Chat {
             Ok(())
         }
         .await;
-        self.finish(result, "已检查信箱")
+        self.finish_at(result, "已检查信箱", Some(epoch))
     }
 }

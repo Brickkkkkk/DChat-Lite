@@ -96,7 +96,7 @@ impl Mailbox {
         Ok(Self { url, client })
     }
 
-    async fn request(&self, sk: &SecretKey, action: &str, body: Value) -> Result<Value> {
+    pub(crate) async fn request(&self, sk: &SecretKey, action: &str, body: Value) -> Result<Value> {
         let device = hex::encode(sk.public().as_bytes());
         let ts = crate::chat::now() / 1000;
         let nonce = Uuid::new_v4().simple().to_string();
@@ -122,6 +122,17 @@ impl Mailbox {
                     "peer_not_enrolled" => "对方还没加入同一个信箱",
                     "invite_used" | "invalid_invite" => "邀请无效、已用或过期，请重新生成",
                     "device_limit" => "信箱已达设备上限",
+                    "registration_limit" => "信箱过去 24 小时的注册名额已用完，请稍后再试",
+                    "invalid_name" => "请使用 1 至 20 个可显示的字符作为昵称",
+                    "invalid_code" => "请核对好友码",
+                    "profile_required" => "请先设置注册昵称",
+                    "request_unavailable" => "无法发送申请，请确认好友码、信箱或稍后重试",
+                    "request_pending" => "你们之间已有申请，请刷新好友列表",
+                    "already_friends" => "对方已经是你的好友",
+                    "request_changed" => "申请或好友关系已变更，请刷新",
+                    "request_limit" => "好友申请过于频繁或待处理申请已满，请稍后再试",
+                    "not_friends" => "双方确认好友后才能使用离线信箱收发消息",
+                    "not_found" => "请将私有信箱升级到支持好友的版本",
                     "rate_limit" => "请求过多，请稍后再试",
                     "daily_limit" => "信箱今日额度已用完",
                     "stale_request" => "请校准本机时间",
@@ -134,15 +145,22 @@ impl Mailbox {
     }
 
     pub async fn enroll(&self, sk: &SecretKey, invite: Invitation) -> Result<()> {
+        self.register(sk, invite, None).await?;
+        Ok(())
+    }
+    pub(crate) async fn register(
+        &self,
+        sk: &SecretKey,
+        invite: Invitation,
+        name: Option<&str>,
+    ) -> Result<Value> {
         ensure!(self.url == invite.url, "信箱地址不符");
         let (public, sig) = capsule::signed_box(sk);
-        self.request(
-            sk,
-            "enroll",
-            json!({"invite":invite.token,"box":public,"keySig":sig}),
-        )
-        .await?;
-        Ok(())
+        let mut body = json!({"invite":invite.token,"box":public,"keySig":sig});
+        if let Some(n) = name {
+            body["name"] = json!(n);
+        }
+        self.request(sk, "enroll", body).await
     }
     pub async fn leave(&self, sk: &SecretKey) -> Result<()> {
         self.request(sk, "leave", json!({})).await?;

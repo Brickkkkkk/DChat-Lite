@@ -59,6 +59,257 @@ fn incoming(chat: &Chat) -> Vec<Value> {
         .collect()
 }
 
+// The public directory layer authorizes the selected peer. Simulate its
+// successful selection here without launching any cloud client.
+fn select(chat: &Chat, friend: Option<PublicKey>) -> Result<()> {
+    // Stable per fixture across simulated restarts.
+    let id = friend.map(|pk| {
+        uuid::Builder::from_random_bytes(pk.as_bytes()[..16].try_into().unwrap()).into_uuid()
+    });
+    select_relationship(chat, friend.zip(id))
+}
+
+fn select_relationship(chat: &Chat, relationship: Option<(PublicKey, Uuid)>) -> Result<()> {
+    let mut r = chat.room.lock().unwrap();
+    let friend = relationship.map(|(pk, id)| {
+        r.directory.set_queue_contact(&pk, id);
+        pk
+    });
+    let next = friend.or(r.base);
+    chat.switch_locked(&mut r, next)?;
+    r.directory.active = friend;
+    Ok(())
+}
+
+#[tokio::test]
+async fn switching_preserves_legacy_outbox_and_isolates_receipts_and_pending_texts() -> Result<()> {
+    let (_dir, a, _) = client();
+    let base = SecretKey::generate().public();
+    let friend = SecretKey::generate().public();
+    let receipt = Uuid::new_v4().to_string();
+    let receive = |a: &Chat, text: &str| {
+        a.receive(
+            &mut a.room.lock().unwrap(),
+            receipt.clone(),
+            text.into(),
+            now(),
+        )
+    };
+    a.pair(&code(&base))?;
+    a.send(&code(&base), "for base".into()).await?;
+    receive(&a, "from base")?;
+    let old = a.view();
+    let file = a.dir.join("outbox");
+    let bytes = fs::read(&file)?;
+
+    select(&a, Some(friend))?;
+    assert_eq!(a.view()["messages"], json!([]));
+    assert!(a.send(&code(&base), "stale".into()).await.is_err());
+    assert!(a.clear_for(Some(&code(&base))).is_err());
+    receive(&a, "same ID, different peer")?;
+    let secret = "friend-only text";
+    a.send(&code(&friend), secret.into()).await?;
+    let other = a.view();
+    assert_eq!(other["messages"].as_array().unwrap().len(), 2);
+    let dir = a.queue_dir(&a.room.lock().unwrap(), friend)?;
+    let stored = fs::read(dir.join("outbox"))?;
+    assert!(!stored.windows(secret.len()).any(|v| v == secret.as_bytes()));
+    assert!(storage::load(&dir, &a.secret, &base).is_err());
+    assert_eq!(fs::read(&file)?, bytes);
+    assert_eq!(fs::read_to_string(a.dir.join("peer"))?, code(&base));
+
+    select(&a, None)?;
+    receive(&a, "retry base")?;
+    assert_eq!(a.view()["messages"], old["messages"]);
+    select(&a, Some(friend))?;
+    receive(&a, "retry friend")?;
+    assert_eq!(a.view()["messages"], other["messages"]);
+    let a = restart(a)?;
+    assert_eq!(a.view()["peer"], code(&base));
+    assert_eq!(a.view()["messages"], json!([old["messages"][0]]));
+    select(&a, Some(friend))?;
+    receive(&a, "post-restart retry")?;
+    assert_eq!(a.view()["messages"], json!([other["messages"][1]]));
+    a.clear_for(Some(&code(&friend)))?;
+    assert_eq!(fs::read(file)?, bytes);
+    Ok(())
+}
+
+#[tokio::test]
+async fn restarting_never_reuses_a_removed_friendships_queue_or_receipts() -> Result<()> {
+    let (_dir, a, _) = client();
+    let friend = SecretKey::generate().public();
+    let old = Uuid::new_v4();
+    let new = Uuid::new_v4();
+    let receipt = Uuid::new_v4().to_string();
+    select_relationship(&a, Some((friend, old)))?;
+    a.send(&code(&friend), "old pending message".into()).await?;
+    a.receive(
+        &mut a.room.lock().unwrap(),
+        receipt.clone(),
+        "old reply".into(),
+        now(),
+    )?;
+    let previous = a.queue_dir(&a.room.lock().unwrap(), friend)?;
+    let a = restart(a)?;
+    assert!(a
+        .switch_locked(&mut a.room.lock().unwrap(), Some(friend))
+        .is_err());
+    select_relationship(&a, Some((friend, old)))?;
+    assert_eq!(a.view()["pendingCount"], 1);
+    assert_eq!(a.view()["messages"][0]["text"], "old pending message");
+
+    // Removal and re-approval happened entirely while the app was closed.
+    let a = restart(a)?;
+    select_relationship(&a, Some((friend, new)))?;
+    assert_ne!(a.queue_dir(&a.room.lock().unwrap(), friend)?, previous);
+    assert_eq!(a.view()["pendingCount"], 0);
+    assert_eq!(a.view()["messages"], json!([]));
+    a.receive(
+        &mut a.room.lock().unwrap(),
+        receipt,
+        "new reply".into(),
+        now(),
+    )?;
+    assert_eq!(a.view()["messages"][0]["text"], "new reply");
+    a.before_leave(&mut a.room.lock().unwrap())?;
+    assert!(a.view()["peer"].is_null());
+    assert!(!previous.exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn logout_before_sync_cleans_only_owned_cloud_queues_and_keeps_manual_pair() -> Result<()> {
+    let (_dir, a, _) = client();
+    let base = SecretKey::generate().public();
+    a.pair(&code(&base))?;
+    a.send(&code(&base), "manual queue".into()).await?;
+    let manual = fs::read(a.dir.join("outbox"))?;
+    let friend = SecretKey::generate().public();
+    select(&a, Some(friend))?;
+    let first = a.queue_dir(&a.room.lock().unwrap(), friend)?;
+    a.send(&code(&friend), "private".into()).await?;
+    fs::write(first.join("outbox.tmp"), "interrupted")?;
+    fs::write(first.join("keep"), "unrelated")?;
+    let other = SecretKey::generate().public();
+    select(&a, Some(other))?;
+    let second = a.queue_dir(&a.room.lock().unwrap(), other)?;
+    a.send(&code(&other), "second".into()).await?;
+    let unknown = a
+        .dir
+        .join(format!("room-{}-{}", "a".repeat(32), "b".repeat(32)));
+    fs::create_dir(&unknown)?;
+    fs::write(unknown.join("outbox"), "unrelated")?;
+    #[cfg(unix)]
+    {
+        let pk = SecretKey::generate().public();
+        select(&a, Some(pk))?;
+        let link = a.queue_dir(&a.room.lock().unwrap(), pk)?;
+        std::os::unix::fs::symlink(&a.dir, &link)?;
+        assert!(a.queue_dir(&a.room.lock().unwrap(), pk).is_err());
+    }
+    let a = restart(a)?;
+    assert_eq!(a.view()["directory"]["synced"], false);
+    a.before_leave(&mut a.room.lock().unwrap())?;
+    assert!(!first.join("outbox").exists());
+    assert!(!first.join("outbox.tmp").exists());
+    assert_eq!(fs::read_to_string(first.join("keep"))?, "unrelated");
+    assert!(!second.exists());
+    assert_eq!(fs::read_to_string(unknown.join("outbox"))?, "unrelated");
+    assert_eq!(fs::read(a.dir.join("outbox"))?, manual);
+    assert_eq!(a.view()["peer"], code(&base));
+    assert_eq!(a.view()["messages"][0]["text"], "manual queue");
+    Ok(())
+}
+
+#[tokio::test]
+async fn switching_during_a_p2p_delivery_closes_the_old_session_and_retries_only_that_peer(
+) -> Result<()> {
+    timeout(Duration::from_secs(20), async {
+        let (_ad, a, aid) = client();
+        let (_bd, b, bid) = client();
+        let (_cd, c, cid) = client();
+        a.pair(&bid)?;
+        b.pair(&aid)?;
+        c.pair(&aid)?;
+        a.send(&bid, "for B".into()).await?;
+        let (left, right, ab, ba) = link(&a, &b).await?;
+        let (sender, _) = tokio::join!(a.session(ab), async {
+            let (_tx, mut rx) = ba.accept_bi().await.unwrap();
+            let msg: Wire = serde_json::from_slice(&rx.read_to_end(16384).await.unwrap()).unwrap();
+            assert_eq!(msg.text, "for B");
+            select(&a, Some(c.secret.public())).unwrap();
+            assert_eq!(a.view()["online"], false);
+            assert_eq!(a.view()["pendingCount"], 0);
+            ba.closed().await;
+        });
+        sender?;
+        left.close().await;
+        right.close().await;
+        a.send(&cid, "for C".into()).await?;
+        reconnect(&a, &c).await?;
+        assert_eq!(incoming(&c).len(), 1);
+        assert_eq!(incoming(&c)[0][1], "for C");
+        select(&a, None)?;
+        assert_eq!(a.view()["messages"][0]["status"], "pending");
+        reconnect(&a, &b).await?;
+        assert_eq!(incoming(&b).len(), 1);
+        assert_eq!(incoming(&b)[0][1], "for B");
+        Ok::<_, anyhow::Error>(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn removing_selected_and_parked_peers_does_not_revive_any_old_text() -> Result<()> {
+    let (_dir, a, _) = client();
+    let b = SecretKey::generate().public();
+    let c = SecretKey::generate().public();
+    a.pair(&code(&b))?;
+    a.send(&code(&b), "B".into()).await?;
+    select(&a, Some(b))?;
+    assert!(a.unpair(&code(&b)).is_err());
+    select(&a, Some(c))?;
+    a.send(&code(&c), "C".into()).await?;
+    let state = a.view();
+    a.forget_locked(&mut a.room.lock().unwrap(), b)?;
+    assert_eq!(a.view()["messages"], state["messages"]);
+    assert!(!a.dir.join("peer").exists());
+    assert!(!a.dir.join("outbox").exists());
+    a.forget_locked(&mut a.room.lock().unwrap(), c)?;
+    select(&a, None)?;
+    assert!(a.view()["peer"].is_null());
+    assert_eq!(a.view()["messages"], json!([]));
+    a.pair(&code(&c))?;
+    assert_eq!(a.view()["messages"], json!([]));
+    select(&a, Some(b))?;
+    assert_eq!(a.view()["messages"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn late_cloud_result_is_scoped_to_its_original_conversation() -> Result<()> {
+    let (_dir, a, _) = client();
+    let b = SecretKey::generate().public();
+    let c = SecretKey::generate().public();
+    let msg = Message {
+        id: Uuid::new_v4().to_string(),
+        mine: true,
+        text: "message".into(),
+        at: now(),
+        status: "sending",
+    };
+    select(&a, Some(b))?;
+    a.room.lock().unwrap().push(msg.clone());
+    select(&a, Some(c))?;
+    a.room.lock().unwrap().push(msg.clone());
+    a.room.lock().unwrap().finish_send(b, &msg.id, "queued");
+    assert_eq!(a.view()["messages"][0]["status"], "sending");
+    select(&a, Some(b))?;
+    assert_eq!(a.view()["messages"][0]["status"], "queued");
+    Ok(())
+}
+
 #[tokio::test]
 async fn both_outboxes_resume_in_order_and_skip_cancelled_messages() -> Result<()> {
     timeout(Duration::from_secs(20), async {

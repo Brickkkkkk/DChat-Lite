@@ -23,6 +23,15 @@ function fields(object, keys) {
     && Object.keys(object).length === keys.length && keys.every(key => Object.hasOwn(object, key)))
 }
 
+function displayName(value) {
+  check(typeof value === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value),
+    400, 'invalid_name')
+  const name = value.trim().normalize('NFC')
+  check(/[^\s\p{Default_Ignorable_Code_Point}]/u.test(name) && [...name].length <= 20,
+    400, 'invalid_name')
+  return name
+}
+
 export function inviteKey(value) {
   if (!matches(value, hex32) || /^0+$/.test(value)) throw new Error('Invalid DCHAT_INVITE_KEY')
   return Buffer.from(value, 'hex')
@@ -67,12 +76,28 @@ export function validate(action, request, key, now) {
   check(verifies(['dchat-lite-v1', action, device, ts, challenge, payload].join('\n'), sig), 401, 'invalid_signature')
   switch (action) {
     case 'enroll': {
-      fields(body, ['invite', 'box', 'keySig'])
+      const register = Object.hasOwn(body ?? {}, 'name')
+      fields(body, register ? ['invite', 'box', 'keySig', 'name'] : ['invite', 'box', 'keySig'])
       const { box, keySig } = body
       check(matches(box, hex32) && !/^0+$/.test(box) && matches(keySig, signature))
       check(verifies(['dchat-lite-box-v1', device, box].join('\n'), keySig), 401, 'invalid_signature')
-      return { box, keySig, invitation: invitation(body.invite, key, now) }
+      return { box, keySig, invitation: invitation(body.invite, key, now),
+        name: register ? displayName(body.name) : undefined }
     }
+    case 'profile':
+      fields(body, ['name'])
+      return { name: displayName(body.name) }
+    case 'request':
+      fields(body, ['code'])
+      check(matches(body.code, /^[\da-f]{16}$/), 400, 'invalid_code')
+      return body
+    case 'accept':
+    case 'decline':
+    case 'cancel':
+    case 'remove':
+      fields(body, ['peer', 'id'])
+      check(matches(body.id, messageId))
+      break
     case 'key':
     case 'poll':
       fields(body, ['peer'])
@@ -87,6 +112,7 @@ export function validate(action, request, key, now) {
       check(Array.isArray(body.ids) && body.ids.length > 0 && body.ids.length <= 10
         && body.ids.every(id => matches(id, messageId)) && new Set(body.ids).size === body.ids.length)
       break
+    case 'directory':
     case 'leave':
       fields(body, [])
       return {}

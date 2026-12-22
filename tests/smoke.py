@@ -57,6 +57,20 @@ with tempfile.TemporaryDirectory() as work:
         assert http("/api/cloud/leave", h,"{}")[0]==400
         assert http("/api/cloud/poll", h,"{}")[0]==400
         assert http("/api/cloud/join", dict(h, Origin="https://example.invalid"), "{}")[0]==403
+        directory = data["directory"]
+        assert directory["me"] is None and directory["active"] is None
+        assert not any(directory[k] for k in ("friends","incoming","outgoing","busy","synced"))
+        registration = json.dumps({"name":"测试", "invite":"invalid"})
+        assert http("/api/contacts/register",dict(h, Origin="https://example.invalid"),registration)[0]==403
+        assert http("/api/contacts/register",{"Content-Type":"application/json"},registration)[0]==403
+        for action, payload in (
+            ("register",registration), ("register", '{"name":" "}'),
+            ("profile", json.dumps({"name":"a"*21})), ("profile",'{"name":"hi","admin":true}'),
+            ("request",'{"code":"not-a-code"}'), ("request",'{"code":"1234567890abcdef"}'),
+            ("open", '{}'), ("accept", '{}'), ("refresh",'{}'), ("unknown",'{}')
+        ):
+            assert http("/api/contacts/"+action,h,payload)[0]==400, action
+        assert json.loads(http("/api/state",h)[1])["directory"]["me"] is None
         assert not (Path(work)/'.dchat-lite/mailbox').exists()
         assert http("/api/clear",h,"{}")[0]==200
         assert http("/api/stop",h,"{}")[0]==403

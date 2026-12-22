@@ -1,3 +1,4 @@
+import { randomBytes, randomUUID } from 'node:crypto'
 import { Failure, inviteKey, validate } from './protocol.js'
 
 const DAY = 86_400_000
@@ -7,24 +8,134 @@ const SENDS = 'dchat_control/sends'
 const MAX_REQUESTS = 36_000
 const BLOCK = 100
 const MAX_DEVICES = 20
+const MAX_ADMISSIONS_PER_DAY = 5
+const MAX_REQUESTS_PER_DEVICE_DAY = 8
+const MAX_PENDING = 4
 
-function inbox(from, to) {
-  // New enrollments get a fresh mailbox even if an old device ID is reused.
-  return 'dchat_inboxes/' + from.epoch + '_' + to.epoch + '/dchat_expiring'
+function inbox(from, to, friendship) {
+  // A new enrollment or friendship must never inherit an old inbox. Keep
+  // the original path only for pairs that have not opted into profiles.
+  const suffix = friendship ? '_' + friendship.id : ''
+  return 'dchat_inboxes/' + from.epoch + '_' + to.epoch + suffix + '/dchat_expiring'
 }
 
-async function enroll(tx, roster, device, { box, keySig, invitation }) {
+const pair = (a, b) => a < b ? a + '_' + b : b + '_' + a
+const recent = (times, now) => (times ?? []).filter(t => t > now - DAY)
+
+// The roster is a single bounded document. Membership, relationship changes
+// and delivery authorization serialize on it, including across cold starts.
+// Keys use enrollment epochs so removing a device in Firestore also works.
+function prune(roster, now) {
+  const active = new Set(Object.values(roster.devices).map(v => v.epoch))
+  for (const key of Object.keys(roster.links ?? {})) {
+    if (!key.split('_').every(id => active.has(id))) delete roster.links[key]
+  }
+  for (const [key, until] of Object.entries(roster.cooldowns ?? {})) {
+    if (until <= now) delete roster.cooldowns[key]
+  }
+  for (const [id, times] of Object.entries(roster.attempts ?? {})) {
+    if (!recent(times, now).length) delete roster.attempts[id]
+  }
+}
+
+function setName(roster, account, name) {
+  if (!account.code) {
+    const codes = new Set(Object.values(roster.devices).map(v => v.code))
+    do { account.code = randomBytes(8).toString('hex') } while (codes.has(account.code))
+  }
+  account.name = name
+}
+
+function directory(roster, device) {
+  const own = roster.devices[device]
+  const me = own.code ? { peer: device, name: own.name, code: own.code } : null
+  const view = { me, friends: [], incoming: [], outgoing: [] }
+  if (!me) return view
+  for (const [peer, user] of Object.entries(roster.devices)) {
+    const link = roster.links?.[pair(own.epoch, user.epoch)]
+    if (!link) continue
+    const list = link.accepted ? view.friends : link.from === device ? view.outgoing : view.incoming
+    list.push({ peer, name: user.name, id: link.id })
+  }
+  return view
+}
+
+async function enroll(tx, roster, device, { box, keySig, invitation, name }, now) {
   const path = 'dchat_expiring/invite_' + invitation.id
   if (await tx.get(path)) throw new Failure(409, 'invite_used')
   if (!roster.devices[device]) {
     if (Object.keys(roster.devices).length >= MAX_DEVICES) throw new Failure(409, 'device_limit')
+    // Registration and the legacy, nameless path share one rolling window.
+    // Leaving or deleting a profile does not return the admission slot.
+    const admissions = recent(roster.admissions, now)
+    if (admissions.length >= MAX_ADMISSIONS_PER_DAY) throw new Failure(429, 'registration_limit')
+    admissions.push(now)
+    roster.admissions = admissions
+    prune(roster, now)
     roster.devices[device] = { box, keySig, epoch: invitation.id }
-    tx.set(MEMBERS, roster)
   } else if (roster.devices[device].box !== box) {
     throw new Failure(409, 'device_conflict')
   }
+  if (name !== undefined) setName(roster, roster.devices[device], name)
+  tx.set(MEMBERS, roster)
   tx.set(path, { expiresAt: invitation.expiresAt })
-  return {}
+  return name === undefined ? {} : directory(roster, device)
+}
+
+// A miss must consume the same durable quota as a hit. Return the error to
+// the caller after commit instead of throwing inside the transaction.
+function request(roster, device, code, now) {
+  const attempts = recent(roster.attempts?.[device], now)
+  if (attempts.length >= MAX_REQUESTS_PER_DEVICE_DAY) throw new Failure(429, 'request_limit')
+  roster.attempts ??= {}
+  roster.attempts[device] = [...attempts, now]
+  const entry = Object.entries(roster.devices).find(([, user]) => user.code === code)
+  if (!entry || entry[0] === device || roster.cooldowns?.[pair(device, entry[0])])
+    return new Failure(404, 'request_unavailable')
+  const [peer, user] = entry
+  const key = pair(roster.devices[device].epoch, user.epoch)
+  const existing = roster.links?.[key]
+  if (existing) return new Failure(409, existing.accepted ? 'already_friends' : 'request_pending')
+  if (directory(roster, device).outgoing.length >= MAX_PENDING) return new Failure(429, 'request_limit')
+  if (directory(roster, peer).incoming.length >= MAX_PENDING) return new Failure(404, 'request_unavailable')
+  roster.links ??= {}
+  roster.links[key] = { id: randomUUID(), from: device, accepted: false }
+}
+
+function updateLink(roster, device, action, { peer, id }, now) {
+  const other = roster.devices[peer]
+  const key = other && pair(roster.devices[device].epoch, other.epoch)
+  const link = roster.links?.[key]
+  if (!link || link.id !== id) throw new Failure(409, 'request_changed')
+  const allowed = link.accepted ? action === 'remove'
+    : link.from === device ? action === 'cancel'
+      : action === 'accept' || action === 'decline'
+  if (!allowed) throw new Failure(409, 'request_changed')
+  if (action === 'accept') {
+    link.accepted = true
+  } else {
+    delete roster.links[key]
+    roster.cooldowns ??= {}
+    roster.cooldowns[pair(device, peer)] = now + (action === 'cancel' ? 300_000 : DAY)
+  }
+}
+
+async function edit(tx, roster, { device, nonce }, action, body, now) {
+  const me = roster.devices[device]
+  if (action !== 'leave' && action !== 'profile' && !me.code) throw new Failure(403, 'profile_required')
+  // Keep the old leave tombstone format. Five minutes covers both signs of
+  // the allowed request clock skew, even after the same device rejoins.
+  const path = 'dchat_expiring/' + action + '_' + device + '_' + nonce
+  if (await tx.get(path)) throw new Failure(409, 'replay')
+  if (action === 'leave') delete roster.devices[device]
+  prune(roster, now)
+  let error
+  if (action === 'profile') setName(roster, me, body.name)
+  else if (action === 'request') error = request(roster, device, body.code, now)
+  else if (action !== 'leave') updateLink(roster, device, action, body, now)
+  tx.set(MEMBERS, roster)
+  tx.set(path, { expiresAt: new Date(now + 300_000) })
+  return error ?? (action === 'leave' ? {} : directory(roster, device))
 }
 
 async function send(tx, path, device, { id, packet }, now) {
@@ -54,29 +165,27 @@ async function acknowledge(tx, path, ids) {
   return {}
 }
 
-async function apply(tx, action, { device, nonce }, body, roster, now) {
+async function apply(tx, action, signed, body, roster, now) {
+  const { device } = signed
   if (roster.paused === true) throw new Failure(503, 'paused')
-  if (action === 'enroll') return enroll(tx, roster, device, body)
+  if (action === 'enroll') return enroll(tx, roster, device, body, now)
   const me = roster.devices[device]
   if (!me) throw new Failure(403, 'not_enrolled')
-  if (action === 'leave') {
-    const path = 'dchat_expiring/leave_' + device + '_' + nonce
-    if (await tx.get(path)) throw new Failure(409, 'replay')
-    delete roster.devices[device]
-    tx.set(MEMBERS, roster)
-    tx.set(path, { expiresAt: new Date(now + 300_000) })
-    return {}
-  }
+  if (action === 'directory') return directory(roster, device)
+  if (['profile', 'request', 'accept', 'decline', 'cancel', 'remove', 'leave'].includes(action))
+    return edit(tx, roster, signed, action, body, now)
   const peer = roster.devices[body.peer]
+  const link = peer && roster.links?.[pair(me.epoch, peer.epoch)]
+  if ((me.code || peer?.code) && !link?.accepted) throw new Failure(403, 'not_friends')
   if (!peer) {
     if (action === 'poll') return { messages: [] }
     if (action === 'ack') return {}
     throw new Failure(404, 'peer_not_enrolled')
   }
   if (action === 'key') return { box: peer.box, keySig: peer.keySig }
-  if (action === 'send') return send(tx, inbox(me, peer), device, body, now)
-  if (action === 'ack') return acknowledge(tx, inbox(peer, me), body.ids)
-  return { messages: await tx.live(inbox(peer, me), new Date(now), 10) }
+  if (action === 'send') return send(tx, inbox(me, peer, link), device, body, now)
+  if (action === 'ack') return acknowledge(tx, inbox(peer, me, link), body.ids)
+  return { messages: await tx.live(inbox(peer, me, link), new Date(now), 10) }
 }
 
 // Reserve a small block atomically so idle polls need no writes. A cold start
@@ -149,6 +258,7 @@ export async function createMailbox(store, secret, clock = Date.now) {
       roster.devices ??= {}
       return apply(tx, action, request, body, roster, now)
     })
+    if (result instanceof Failure) throw result
     if (action === 'enroll') known.add(device)
     if (action === 'leave') known.delete(device)
     return result
