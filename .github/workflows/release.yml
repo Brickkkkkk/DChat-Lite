@@ -1,0 +1,115 @@
+name: Build and publish DChat Lite
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
+
+permissions:
+  contents: read
+
+concurrency: dchat-release
+jobs:
+  source:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: source
+        run: |
+          set -euo pipefail
+          if test -f DChat-Lite-source.zip; then
+            echo '2c466574f91abfd12de137be9b00db0f5a3e2f347569a88bff69c43cb0386f3d  DChat-Lite-source.zip' | sha256sum -c -
+            unzip -oq DChat-Lite-source.zip
+            git rm DChat-Lite-source.zip
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add -A
+            git commit -m 'Import verified DChat Lite source and installers'
+            git push origin HEAD:main
+          fi
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  native:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            file: dchat-lite
+          - os: windows-2025
+            file: dchat-lite.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and test from Cargo.lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable build --locked --release
+          cargo +stable test --locked --release
+          python tests/smoke.py target/release/${{ matrix.file }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}
+          path: target/release/${{ matrix.file }}
+          if-no-files-found: error
+          retention-days: 2
+
+  release:
+    needs: [source, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.source.outputs.commit }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: bin
+      - name: Verify integration and package
+        run: |
+          set -euo pipefail
+          node --test plugin.test.mjs
+          chmod 755 bin/dchat-lite
+          chmod 644 bin/dchat-lite.exe
+          python3 tools/package.py bin/dchat-lite bin/dchat-lite.exe
+          (cd release && sha256sum -c SHA256SUMS)
+      - name: Publish the installable Git package, plugin index and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.1.0
+          if git ls-remote --exit-code --tags origin refs/tags/$tag; then
+            echo 'Existing release tag left untouched.' >&2
+            exit 1
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add bin/dchat-lite bin/dchat-lite.exe release/SHA256SUMS
+          git commit -m "Bundle tested macOS and Windows programs for DSH $tag"
+          python3 tools/make_index.py "$(git rev-parse HEAD)"
+          git add index.json
+          git commit -m "Index the installable DSH bundle for $tag"
+          git tag "$tag"
+          git push --atomic origin HEAD:main "refs/tags/$tag"
+          gh release create "$tag" --verify-tag --title "DChat Lite $tag" \
+            --notes-file RELEASE.md release/*.zip release/SHA256SUMS
