@@ -100,7 +100,7 @@ public final class MainActivity extends Activity {
 
     private static final class LocalClient extends WebViewClient {
         private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "
-                + "connect-src https:; img-src 'self'; manifest-src 'self'; "
+                + "connect-src https:; img-src 'self' data:; manifest-src 'self'; "
                 + "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
         private final AssetManager assets;
 
@@ -125,6 +125,10 @@ public final class MainActivity extends Activity {
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
             String method = request.getMethod();
+            // Only the inline captcha PNG may use a data URL, never a navigation.
+            if (!request.isForMainFrame() && "GET".equals(method) && "data".equals(url.getScheme())
+                    && url.toString().length() <= 65558
+                    && url.toString().startsWith("data:image/png;base64,iVBORw0KGgo")) return null;
             String path = url.getEncodedPath();
             if (!"https".equals(url.getScheme()) || url.getEncodedUserInfo() != null
                     || url.getEncodedQuery() != null || path == null) return blocked();
@@ -133,7 +137,7 @@ public final class MainActivity extends Activity {
                 // certificate verification and the API's redirect policy.
                 boolean mailbox = url.getEncodedAuthority() != null
                         && url.getEncodedAuthority().matches("[a-z0-9-]+(?:[.][a-z0-9-]+)*[.]run[.]app")
-                        && path.matches("/v1/(?:email_start|email_login|directory|profile|revoke|request|accept|decline|cancel|remove|key|send|poll|ack|leave)");
+                        && path.matches("/v1/(?:email_captcha|email_start|email_login|directory|profile|revoke|request|accept|decline|cancel|remove|key|send|poll|ack|leave)");
                 if (!request.isForMainFrame() && ("/api/mobile".equals(path) || mailbox)
                         && ("POST".equals(method) || "OPTIONS".equals(method))) return null;
                 return blocked();

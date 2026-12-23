@@ -73,7 +73,9 @@ class DeploymentTests(unittest.TestCase):
         cli.start()
         self.addCleanup(cli.stop)
         health = patch.object(cloud.urllib.request, "urlopen")
-        health.start().return_value.__enter__.return_value.read.return_value = b'{"ok":true}'
+        self.health = health.start().return_value.__enter__.return_value
+        self.health.read.return_value = b'{"ok":true}'
+        self.health.headers = {"X-DeepChat-Email-Code": "1"}
         self.addCleanup(health.stop)
         output = redirect_stdout(io.StringIO())
         self.stdout = output.__enter__()
@@ -108,13 +110,28 @@ class DeploymentTests(unittest.TestCase):
                 self.flags.append(path)
                 payload = json.loads(path.read_text())
                 self.assertEqual(list(payload), ["--update-env-vars"])
-                self.assertEqual(set(payload["--update-env-vars"]), set(cloud.EMAIL_SETTINGS))
+                if payload["--update-env-vars"].get("DCHAT_EMAIL_METHOD") == "code":
+                    self.assertEqual(set(payload["--update-env-vars"]),
+                                     {"DCHAT_EMAIL_METHOD", "DCHAT_PRIVATE_IDS", "DCHAT_ACCESS_MODE"})
+                else:
+                    self.assertEqual(set(payload["--update-env-vars"]), set(cloud.EMAIL_SETTINGS) - {"DCHAT_EMAIL_METHOD"})
                 if action != self.failed:
                     self.update(payload["--update-env-vars"])
         if action == self.failed:
             raise subprocess.CalledProcessError(1, cmd, stderr="sensitive: " + self.api)
         if action in spark:
             return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(spark[action]))
+        if action == "secrets versions add dchat-lite-code-sender":
+            self.assertIn("--data-file=-", cmd)
+            self.assertIn("--format=value(name)", cmd)
+            self.sender_data = json.loads(input)
+            return subprocess.CompletedProcess(cmd, 0, stdout="projects/123/secrets/dchat-lite-code-sender/versions/4")
+        if action == "run services update dchat-lite" and any(v.startswith("--update-secrets=") for v in cmd):
+            self.assertIn("--update-secrets=DCHAT_CODE_SENDER=dchat-lite-code-sender:4", cmd)
+            entries = self.service["spec"]["template"]["spec"]["containers"][0]["env"]
+            entries[:] = [e for e in entries if e["name"] != "DCHAT_CODE_SENDER"]
+            entries.append({"name": "DCHAT_CODE_SENDER", "valueFrom": {"secretKeyRef": {
+                "name": cloud.SENDER, "key": "4"}}})
         if action == "secrets create dchat-lite-invites":
             self.assertRegex(input, "^[0-9a-f]{64}$")
             self.secret = input
@@ -122,9 +139,11 @@ class DeploymentTests(unittest.TestCase):
             options = next(v.split("=", 1)[1] for v in cmd if v.startswith("--update-env-vars="))
             self.update(dict(item.split("=", 1) for item in options.split(",")))
             source = Path(next(v.split("=", 1)[1] for v in cmd if v.startswith("--source=")))
+            self.assertTrue(all((p.stat().st_mode & 0o777) == 0o644 for p in source.iterdir()))
             self.assertEqual({p.name for p in source.iterdir()}, {
                 "Dockerfile", "server.js", "mailbox.js", "protocol.js", "http.js",
-                "firestore.js", "package.json", "package-lock.json", "email.js", "accounts.js"
+                "firestore.js", "package.json", "package-lock.json", "email.js", "accounts.js",
+                "captcha.js", "codes.js", "mailer.js"
             })
         results = {
             "billing projects describe sample-cloud": {"billingEnabled": self.billing,
@@ -141,6 +160,67 @@ class DeploymentTests(unittest.TestCase):
         }
         result = self.secret if action == "secrets versions access 1" else json.dumps(results.get(action, {}))
         return subprocess.CompletedProcess(cmd, 0, stdout=result)
+
+    def test_code_deployment_preserves_existing_login_ids_and_never_exposes_credentials(self):
+        self.secret = "ab" * 32
+        entries = ["a@example.test", "b@example.test"]
+        self.update({"DCHAT_FIREBASE_PROJECT": "sample-spark", "DCHAT_ACCESS_MODE": "private"})
+        deployment = "D" * 44
+        key = "ef" * 32
+        with patch.object(cloud.getpass, "getpass", side_effect=[deployment, key]):
+            self.cloud.configure_code(True)
+        self.assertEqual(self.sender_data, {"type": "google", "deployment": deployment, "key": key})
+        self.assertEqual(cloud.email_settings(self.service)["DCHAT_PRIVATE_IDS"], "")
+        with patch.object(cloud.getpass, "getpass", side_effect=entries):
+            self.cloud.configure_code()
+        settings = cloud.email_settings(self.service)
+        self.assertEqual(settings["DCHAT_EMAIL_METHOD"], "code")
+        self.assertEqual(settings["DCHAT_ACCESS_MODE"], "private")
+        self.assertEqual(settings["DCHAT_PRIVATE_IDS"],
+                         ":".join(cloud.address_id(bytes.fromhex(self.secret), email) for email in entries))
+        self.assertEqual(cloud.sender_version(self.service), "4")
+        self.assertFalse(any(c[1] == "billing" for c in self.commands))
+        with self.assertRaisesRegex(SystemExit, "Refusing"):
+            self.cloud.configure_code(True)
+        with self.assertRaisesRegex(SystemExit, "configure-code"):
+            self.cloud.configure_email()
+        self.cloud.deploy()
+        self.assertEqual(cloud.email_settings(self.service), settings)
+        self.assertEqual(cloud.sender_version(self.service), "4")
+        for value in [deployment, key, *entries, self.secret, settings["DCHAT_PRIVATE_IDS"], "--set-secrets="]:
+            self.assertNotIn(value, str(self.commands) + self.stdout.getvalue())
+        self.assertFalse(any(path.exists() for path in self.flags))
+
+    def test_configure_code_refuses_old_servers_wrong_key_and_unsafe_sender(self):
+        self.secret = "ab" * 32
+        with patch.dict(self.health.headers, clear=True), self.assertRaisesRegex(SystemExit, "Deploy"):
+            self.cloud.configure_code(True)
+        for inputs in (["X" * 40, "0" * 64], ["https://example.test/", "ab" * 32],
+                       ["x" * 40, "invalid"], EOFError):
+            with patch.object(cloud.getpass, "getpass", side_effect=inputs), self.assertRaises(SystemExit):
+                self.cloud.configure_code(True)
+        with patch.object(self.cloud, "secret_version", return_value="2"), self.assertRaisesRegex(
+                SystemExit, "Secret version mismatch"):
+            self.cloud.configure_code(True)
+        self.assertFalse(self.flags)
+        self.assertFalse(any(c[1:3] == ["secrets", "create"] for c in self.commands))
+
+    def test_open_code_opt_in_does_not_prompt_for_addresses_or_enable_invitations(self):
+        self.secret = "ab" * 32
+        self.update({"DCHAT_ACCESS_MODE": "private", "DCHAT_PRIVATE_IDS": ""})
+        with patch.object(cloud.getpass, "getpass", side_effect=["D" * 44, "cd" * 32]) as prompts:
+            self.cloud.configure_code(open_signup=True)
+            self.assertEqual(prompts.call_count, 2)
+        self.assertEqual(cloud.email_settings(self.service), {
+            "DCHAT_ACCESS_MODE": "open", "DCHAT_PRIVATE_IDS": "", "DCHAT_EMAIL_METHOD": "code"})
+        with self.assertRaisesRegex(SystemExit, "disabled"):
+            self.cloud.invite()
+        with self.assertRaisesRegex(SystemExit, "cannot be combined"):
+            self.cloud.configure_code(empty=True, open_signup=True)
+        self.cloud.deploy()
+        self.assertEqual(cloud.email_settings(self.service)["DCHAT_ACCESS_MODE"], "open")
+        self.cloud.configure_code(empty=True)
+        self.assertEqual(cloud.email_settings(self.service)["DCHAT_ACCESS_MODE"], "private")
 
     def test_missing_billing_stops_before_changes(self):
         self.billing = False
@@ -171,7 +251,7 @@ class DeploymentTests(unittest.TestCase):
         self.assertNotIn(key, self.stdout.getvalue() + str(self.commands))
         commands = "\n".join(" ".join(args) for args in self.commands)
         for flag in ("--scaling=0", "--min=0", "--max=1", "--cpu-throttling",
-                     "--set-secrets=DCHAT_INVITE_KEY=dchat-lite-invites:1",
+                     "--update-secrets=DCHAT_INVITE_KEY=dchat-lite-invites:1",
                      "projects/sample-cloud/databases/dchat-lite", "--enable-ttl"):
             self.assertIn(flag, commands)
         self.assertEqual(commands.count("firestore databases create"), 1)

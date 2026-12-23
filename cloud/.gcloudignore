@@ -10,3 +10,6 @@
 !firestore.js
 !accounts.js
 !email.js
+!captcha.js
+!codes.js
+!mailer.js

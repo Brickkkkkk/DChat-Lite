@@ -36,6 +36,22 @@
 #friendPanel label { min-width: 0; margin-bottom: 10px; }
 #friendPanel label input { margin: 7px 0 0; font-weight: 400; }
 #friendPanel form p.fine { margin: 4px 0; }
+#friendPanel .fc-puzzle {
+  display: grid;
+  grid-template-columns: 1fr min(49%, 145px);
+  align-items: end;
+  gap: 10px;
+}
+#friendPanel .fc-puzzle label { margin: 0; }
+#friendPanel .fc-image { height: 50px; background: var(--tint); overflow: hidden; }
+#friendPanel .fc-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
+#friendPanel label .fc-otp {
+  font-size: 23px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .42em;
+  text-align: center;
+}
+#friendPanel .fc-otp::placeholder { font-size: 16px; letter-spacing: normal; }
 #friendPanel code { display: block; overflow-wrap: anywhere; user-select: all; font-size: 12px; }
 #friendPanel .fc-code { background: var(--soft); padding: 12px; border-radius: 11px; margin: 13px 0; }
 #friendPanel .fc-card { padding: 6px 14px; border-radius: 16px; background: var(--tint); }

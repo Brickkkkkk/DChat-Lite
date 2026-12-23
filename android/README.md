@@ -1,15 +1,19 @@
 # DeepChat 手机端 · Android
 
-桌面版 v0.6.1 附带的仍是原签名的安卓 0.6.0。手机已安装此版本时无需更新。
+安卓 0.7.0 支持图形验证和 6 位邮箱验证码。好友服务需要启用验证码发信。使用旧版服务时，在「更多方式」中选择「旧版邮件链接登录」。
 
-下载 [DeepChat-Android-0.6.0.apk](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.1/DeepChat-Android-0.6.0.apk)，与[校验清单](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.1/SHA256SUMS)核对。需要 Android 9 或更新版本和已更新的 Android System WebView。正式包沿用原签名证书，可直接覆盖升级。请勿先卸载，以免丢失本机身份和配对。
+从 [v0.7.0 发布页](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.7.0) 下载 `DeepChat-Android-0.7.0.apk`，与[校验清单](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.0/SHA256SUMS)核对。需要 Android 9 或更新版本和已更新的 Android System WebView。
+
+**从安卓 0.6.0 升级时，请保留原应用。** 同一签名的正式包可直接覆盖安装。若系统提示签名冲突，请先核对安装包来源，卸载会清除本机身份和配对。
 
 ## 独立使用好友私聊
 
-1. 无需配对电脑。打开「好友」，向管理员索取已启用邮箱登录的信箱地址。私人模式需先加入允许名单，空名单禁止登录。默认邀请制下每次登录都需新邀请。
-2. **已有桌面 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓**，避免创建无法合并的第二个账号。输入地址和邮箱，核对后申请邮件。长按邮件中的登录按钮复制链接地址，10 分钟内回到应用粘贴，勿打开、转发或交给 AI。
-3. 双方私下交换 16 位好友码，核对身份后同意申请。点好友选择对方设备，在聊天页前台自动收信，也可手动刷新。加密留言最长保留 24 小时。昵称和好友同步，密钥和历史留在各自设备。「我的设备」可退出本机或撤销其他设备。
-4. 每个邮箱账号最多登录 5 台设备。本机身份绑定原邮箱。发信次数受限，使用前请确认地址和邮箱。[详细限制与隐私](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/USAGE.md)
+1. 无需配对电脑。打开「好友」，向管理员索取好友服务地址。**开放注册无需邀请或白名单。** 只有私人名单模式需要管理员将你的邮箱加入白名单。使用邀请制服务时，每次登录都需要一份新邀请。
+2. **已有桌面 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓**，避免创建无法合并的第二个账号。首次使用在「连接好友服务」中输入服务地址，核对后点「继续」。
+3. 填写邮箱和图中 4 位数字，点「获取验证码」。图形码 2 分钟内有效，每张只能用一次。看不清时点「换一张」。
+4. 在同一台手机上 5 分钟内输入邮件中的 6 位数字，点「验证并登录」。首次验证自动注册，可在「我的设备」修改昵称。没收到邮件时先检查垃圾邮件，等待 60 秒后可重新获取，需再次完成图形验证。切勿转发验证码或交给 AI。
+5. 双方私下交换 16 位好友码，核对身份后同意申请。点好友选择对方设备，在聊天页前台自动收信，也可手动刷新。加密留言最长保留 24 小时。昵称和好友同步，密钥和历史留在各自设备。「我的设备」可退出本机或撤销其他设备。
+6. 每个邮箱账号最多登录 5 台设备。本机身份绑定原邮箱。发信次数受限，使用前请确认地址和邮箱。[详细限制与隐私](https://github.com/Brickkkkkk/DeepChat/blob/v0.7.0/USAGE.md)
 
 ## 单独连接自己的 Agent
 
@@ -32,7 +36,8 @@ npm ci --prefix android/chat --ignore-scripts
 bash android/build.sh
 ```
 
-生成 `android/build/DeepChat-0.6.0-unsigned.apk`。未签名文件无法直接安装。
+生成 `android/build/DeepChat-0.7.0-unsigned.apk`。未签名文件无法直接安装。
 
-- 本机临时测试运行 `bash android/sign.sh --debug`，输出 `android/build/DeepChat-0.6.0-debug.apk`。每次生成一次性测试密钥并在结束时删除，无法用下一次的测试包覆盖升级。卸载重装会清除手机本地配对。
-- 稳定发布使用保存在仓库外的签名密钥。通过受保护的环境变量传入 `KEYSTORE_PATH`、`KEY_ALIAS`、`KEYSTORE_PASSWORD`，私钥密码与密钥库密码不同时另设 `KEY_PASSWORD`。运行 `bash android/sign.sh` 生成并校验 `android/build/DeepChat-0.6.0.apk`。请保留签名密钥用于后续升级，勿将密钥或密码提交到仓库。
+- 本机临时测试运行 `bash android/sign.sh --debug`，输出 `android/build/DeepChat-0.7.0-debug.apk`。每次生成一次性测试密钥并在结束时删除，无法用下一次的测试包覆盖升级。卸载重装会清除手机本地配对。
+- 稳定发布使用保存在仓库外的原签名密钥。通过受保护的环境变量传入 `KEYSTORE_PATH`、`KEY_ALIAS`、`KEYSTORE_PASSWORD`，私钥密码与密钥库密码不同时另设 `KEY_PASSWORD`。运行 `bash android/sign.sh` 生成并校验 `android/build/DeepChat-0.7.0.apk`。勿将密钥或密码提交到仓库。
+- 发布前核对包名 `io.github.brickkkkkk.deepchat`，确认 `versionCode` 从 6 增至 7。用 `apksigner verify --print-certs` 分别检查上版正式 APK 和新包，确认签名证书的 SHA-256 指纹一致后再发布。

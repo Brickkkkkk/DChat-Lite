@@ -184,7 +184,7 @@ async function apply(tx, action, signed, body, roster, now, auth, verified) {
 
 // Reserve a small block atomically so idle polls need no writes. A cold start
 // can forfeit unused requests but cannot exceed the shared daily allowance.
-function requestBudget(store) {
+function requestBudget(store, path = REQUESTS, limit = MAX_REQUESTS, block = BLOCK) {
   let left = 0
   let currentDay = -1
   let exhausted = -1
@@ -194,13 +194,13 @@ function requestBudget(store) {
     while (currentDay !== day || left === 0) {
       if (day <= exhausted || day < currentDay) throw new Failure(429, 'daily_limit')
       pending ??= store.transaction(async tx => {
-        const old = await tx.get(REQUESTS)
+        const old = await tx.get(path)
         const used = old?.day === day ? old.used : 0
-        if (old?.day > day || used >= MAX_REQUESTS) throw new Failure(429, 'daily_limit')
-        tx.set(REQUESTS, { day, used: used + BLOCK })
+        if (old?.day > day || used >= limit) throw new Failure(429, 'daily_limit')
+        tx.set(path, { day, used: used + block })
       }).then(() => {
         currentDay = day
-        left = BLOCK
+        left = block
       }).catch(error => {
         if (error instanceof Failure && error.message === 'daily_limit') exhausted = day
         throw error
@@ -216,6 +216,8 @@ export async function createMailbox(store, secret, clock = Date.now, auth = null
   let known = new Set(Object.keys((await store.readMembers())?.devices ?? {}))
   let refreshed = auth ? -Infinity : clock()
   const acquire = requestBudget(store)
+  // Bound pre-authentication database work separately from active chat sessions.
+  const loginBudget = requestBudget(store, 'dchat_control/openLoginRequests', 600, 10)
   const replay = new Map()
   let minute
   const calls = new Map()
@@ -224,9 +226,9 @@ export async function createMailbox(store, secret, clock = Date.now, auth = null
     const now = clock()
     const body = validate(action, request, key, now)
     const { device, nonce, ts } = request
-    const email = action === 'email_start' || action === 'email_login'
+    const email = action === 'email_captcha' || action === 'email_start' || action === 'email_login'
     if (email && !auth) throw new Failure(403, 'account_denied')
-    if (action === 'enroll' && !legacy(auth)) throw new Failure(403, 'email_required')
+    if (action === 'enroll' && (!legacy(auth) || auth?.method === 'code')) throw new Failure(403, 'email_required')
     // Unknown device IDs can't cause a Firestore read per request. Refresh
     // occasionally for admissions made on another Cloud Run instance.
     if (!email && action !== 'enroll' && !known.has(device)) {
@@ -257,8 +259,9 @@ export async function createMailbox(store, secret, clock = Date.now, auth = null
     // Only a verified opaque account and one-time grant enter the transaction.
     let verified
     if (email) {
+      if (auth.mode === 'open') await loginBudget(now)
       const result = await auth.preflight(action, body, device, now, nonce)
-      if (action === 'email_start') return result
+      if (action !== 'email_login') return result
       if (!/^[0-9a-f]{64}$/.test(result?.account) || !/^[0-9a-f]{32}$/.test(result?.grant)
         || !auth.allowed(result.account)) throw new Failure(403, 'account_denied')
       verified = { account: result.account, grant: result.grant }

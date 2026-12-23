@@ -84,17 +84,27 @@ export function validate(action, request, key, now) {
       return { box, keySig, invitation: invitation(body.invite, key, now),
         name: register ? displayName(body.name) : undefined }
     }
-    case 'email_start':
-      fields(body, Object.hasOwn(body ?? {}, 'invite') ? ['email', 'invite'] : ['email'])
+    case 'email_captcha':
+      fields(body, [])
+      return body
+    case 'email_start': {
+      const required = Object.hasOwn(body ?? {}, 'invite') ? ['email', 'invite'] : ['email']
+      const numeric = Object.hasOwn(body ?? {}, 'captcha')
+      fields(body, numeric ? [...required, 'captcha', 'answer'] : required)
+      if (numeric) check(matches(body.captcha, nonce) && matches(body.answer, /^[0-9]{4}$/), 400, 'captcha_invalid')
       check(typeof body.email === 'string' && body.email.length <= 254, 400, 'email_invalid')
       if (Object.hasOwn(body, 'invite')) check(typeof body.invite === 'string' && body.invite.length <= 128)
       return body
+    }
     case 'email_login': {
       const named = Object.hasOwn(body ?? {}, 'name')
-      const required = ['email', 'challenge', 'link', 'box', 'keySig']
+      const numeric = Object.hasOwn(body ?? {}, 'code')
+      const required = ['email', 'challenge', numeric ? 'code' : 'link', 'box', 'keySig']
       fields(body, named ? [...required, 'name'] : required)
       check(typeof body.email === 'string' && body.email.length <= 254, 400, 'email_invalid')
-      check(matches(body.challenge, nonce) && typeof body.link === 'string' && body.link.length <= 4096)
+      check(matches(body.challenge, nonce))
+      if (numeric) check(matches(body.code, /^[0-9]{6}$/), 400, 'code_invalid')
+      else check(typeof body.link === 'string' && body.link.length <= 4096)
       check(matches(body.box, hex32) && !/^0+$/.test(body.box) && matches(body.keySig, signature))
       check(verifies(['dchat-lite-box-v1', device, body.box].join('\n'), body.keySig), 401, 'invalid_signature')
       if (named) body.name = displayName(body.name)

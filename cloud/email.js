@@ -1,7 +1,9 @@
 // The identity provider never receives device keys, friend codes or messages.
-// A client supplies the link only to the service selected at the start of login.
+// Clients return a proof only to the service selected at the start of login.
 // Never log a request, provider error body, email address, link or ID token.
 import { createHmac, randomBytes } from 'node:crypto'
+import { numericChecks } from './codes.js'
+import { codeSender } from './mailer.js'
 import { Failure, invitation, inviteKey } from './protocol.js'
 
 const DAY = 86_400_000
@@ -65,28 +67,43 @@ async function firebase(api, method, body) {
 
 // New deployments without an email configuration keep v0.5 invitation mode.
 // There is deliberately no open enrollment fallback.
-export function emailAuth(store, env, provider = firebase) {
+export function emailAuth(store, env, provider = firebase, options = {}) {
   const mode = env.DCHAT_ACCESS_MODE ?? 'invite'
-  if (!['private', 'invite'].includes(mode)) throw new Error('Unsupported registration mode')
+  if (!['private', 'invite', 'open'].includes(mode)) throw new Error('Unsupported registration mode')
   const project = env.DCHAT_FIREBASE_PROJECT
   const api = env.DCHAT_FIREBASE_API_KEY
   const key = inviteKey(env.DCHAT_INVITE_KEY)
+  const method = env.DCHAT_EMAIL_METHOD ?? 'link'
+  if (!['link', 'code'].includes(method)) throw new Error('Unsupported email method')
+  if (mode === 'open' && method !== 'code') throw new Error('Open registration requires email codes')
+  const codes = numericChecks(store, key, mode, options.digits)
+  const deliver = method === 'code' && (options.sendCode ?? codeSender(env.DCHAT_CODE_SENDER))
   const names = new Set((env.DCHAT_PRIVATE_IDS || '').split(':').filter(Boolean))
   if ([...names].some(id => !/^[0-9a-f]{64}$/.test(id)) || names.size > 20)
     throw new Error('Invalid access list')
-  const allowed = id => mode === 'invite' || names.has(id)
+  const allowed = id => mode === 'open' || mode === 'invite' || names.has(id)
 
   async function preflight(action, body, device, now, nonce) {
     if (mode === 'private' && !names.size) fail('email_disabled')
-    if (!api || !/^[\w-]{30,64}$/.test(api) || !project || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project))
-      fail('email_disabled')
+    if (method === 'code') {
+      if (!deliver) fail('code_unavailable', 503)
+      if (action === 'email_captcha') return codes.issue(device, now, nonce)
+      if (action === 'email_start') await codes.consume(body, device, now)
+      if (action === 'email_login' && !body.code) fail('code_required')
+    } else {
+      if (action === 'email_captcha' || body.captcha || body.code) fail('legacy_only')
+      if (!api || !/^[\w-]{30,64}$/.test(api) || !project || !/^[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(project))
+        fail('email_disabled')
+    }
     const email = normalizeEmail(body.email)
     const account = emailId(key, email)
     if (!allowed(account)) fail('account_denied')
     if (action === 'email_start') {
       const ticket = mode === 'invite' ? invitation(body.invite, key, now) : null
       const challenge = randomBytes(16).toString('hex')
-      const expiresAt = new Date(now + WINDOW)
+      const otp = method === 'code' ? codes.prepare(challenge, device, account) : null
+      const until = now + (otp ? 300_000 : WINDOW)
+      const expiresAt = new Date(until)
       await store.transaction(async tx => {
         const roster = await tx.get('dchat_control/members')
         if (roster?.paused === true) fail('paused', 503)
@@ -100,22 +117,32 @@ export function emailAuth(store, env, provider = firebase) {
           if (await tx.get(path)) fail('invite_used', 409)
           tx.set(path, { expiresAt: ticket.expiresAt })
         }
-        // Reserve before contacting Firebase, including failed deliveries.
-        tx.set(ROOT, { sent: [...sent, { at: now, account, nonce: nonce ?? null }] })
-        tx.set('dchat_expiring/challenge_' + challenge, { account, device, mode, until: now + WINDOW, expiresAt })
+        // Reserve before contacting the sender, including failed deliveries.
+        const latest = otp ? { challenge, device } : {}
+        tx.set(ROOT, { sent: [...sent, { at: now, account, nonce: nonce ?? null, ...latest }] })
+        tx.set('dchat_expiring/challenge_' + challenge, { account, device, mode, until, expiresAt, ...otp?.fields })
       })
+      if (otp) {
+        try {
+          await deliver(email, otp.code)
+        } catch {
+          fail('code_unavailable', 503)
+        }
+        return { challenge, method }
+      }
       await provider(api, 'sendOobCode', {
         email, requestType: 'EMAIL_SIGNIN', canHandleCodeInApp: true, continueUrl: continueUrl(project, challenge)
       })
       return { challenge }
     }
     if (action !== 'email_login') fail('bad_request', 400)
+    if (method === 'code') return codes.verify(body, device, account, now)
     const { challenge, link } = body
     const oobCode = readLink(link, project, challenge)
     const path = 'dchat_expiring/challenge_' + challenge
     await store.transaction(async tx => {
       const session = await tx.get(path)
-      if (!session || session.mode !== mode || session.account !== account || session.device !== device || !(session.until > now)) fail('email_expired')
+      if (!session || session.method || session.mode !== mode || session.account !== account || session.device !== device || !(session.until > now)) fail('email_expired')
       if ((await tx.get('dchat_control/members'))?.paused === true) fail('paused', 503)
       tx.set(path, { used: true, expiresAt: new Date(session.until) })
     })
@@ -129,5 +156,5 @@ export function emailAuth(store, env, provider = firebase) {
         user.disabled || user.email?.toLowerCase() !== email) fail('email_unverified')
     return { account, grant: challenge }
   }
-  return { mode, allowed, preflight }
+  return { mode, method, allowed, preflight }
 }

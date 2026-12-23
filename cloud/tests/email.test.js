@@ -16,7 +16,7 @@ const android = 'https://appassets.androidplatform.net'
 // Use production validation and challenge handling. Only the three outgoing
 // provider requests are replaced. No external connections or credentials.
 async function fixture({ store = memoryStore(), mode = 'private', names = [alice, bob],
-  providerReply = (_, data) => data } = {}) {
+  numeric = false, delivery, providerReply = (_, data) => data } = {}) {
   let now = Date.now()
   const clock = () => now
   const key = randomBytes(32)
@@ -51,7 +51,12 @@ async function fixture({ store = memoryStore(), mode = 'private', names = [alice
     assert.equal(method, 'lookup')
     return providerReply(method, { users: [identities.get(body.idToken)] })
   }
-  const instance = () => createMailbox(store, env.DCHAT_INVITE_KEY, clock, emailAuth(store, env, provider))
+  if (numeric) env.DCHAT_EMAIL_METHOD = 'code'
+  const codes = {
+    digits: n => '012345'.slice(0, n),
+    sendCode: delivery ?? (async (email, code) => sent.push({ email, code }))
+  }
+  const instance = () => createMailbox(store, env.DCHAT_INVITE_KEY, clock, emailAuth(store, env, provider, codes))
   const dispatch = await instance()
   const invite = () => {
     const token = Math.floor(now / 1000) + 600 + '.' + random(16)
@@ -272,4 +277,182 @@ test('email flow on the loopback Firestore emulator', { skip: !process.env.FIRES
   } finally {
     await store.close()
   }
+})
+
+function numericClient(f, device = f.a, dispatch = f.dispatch) {
+  const call = (action, body) => dispatch(action, device.signed(action, body))
+  const image = () => call('email_captcha', {})
+  const submit = (captcha, answer = '0123', email = alice, invite) =>
+    call('email_start', { email, captcha, answer, invite })
+  const start = async (email = alice, invite) => submit((await image()).captcha, '0123', email, invite)
+  const finish = (challenge, code = '012345', email = alice) =>
+    call('email_login', { ...device.keys, challenge, code, email })
+  return { call, image, submit, start, finish }
+}
+
+async function numericRoundTrip(store) {
+  const f = await fixture({ numeric: true, store })
+  const a = numericClient(f)
+  const b = numericClient(f, f.b)
+  const first = await a.start(' Alice@EXAMPLE.TEST ')
+  assert.deepEqual(Object.keys(first).sort(), ['challenge', 'method'])
+  assert.equal(first.method, 'code')
+  assert.deepEqual(f.sent, [{ email: alice, code: '012345' }])
+  assert.deepEqual(f.calls, [])
+  await assert.rejects(b.finish(first.challenge), /email_expired/)
+  await assert.rejects(a.finish(first.challenge, '012345', bob), /email_expired/)
+  await assert.rejects(a.finish(first.challenge, '112345'), /code_invalid/)
+  const other = numericClient(f, f.a, await f.instance())
+  const both = await Promise.allSettled([a.finish(first.challenge), other.finish(first.challenge)])
+  const wins = both.filter(r => r.status === 'fulfilled')
+  assert.equal(wins.length, 1)
+  assert.equal(wins[0].value.me.peer, f.a.id)
+  assert.match(both.find(r => r.status === 'rejected').reason.message, /email_expired/)
+  f.tick(60_000)
+  const second = await b.start()
+  const result = await b.finish(second.challenge)
+  assert.equal(result.me.code, wins[0].value.me.code)
+  assert.deepEqual(result.devices.sort(), [f.a.id, f.b.id].sort())
+  assert.ok(!JSON.stringify(await f.store.readMembers()).includes(alice))
+}
+
+test('numeric email creates one account, wins once across instances and adds another device', () =>
+  numericRoundTrip(memoryStore()))
+
+test('numeric login with Firestore transactions', { skip: !process.env.FIRESTORE_EMULATOR_HOST }, async () => {
+  assert.match(process.env.FIRESTORE_EMULATOR_HOST, /^(127\.0\.0\.1|localhost):[0-9]+$/)
+  const { firestoreStore } = await import('../firestore.js')
+  const store = firestoreStore({ GOOGLE_CLOUD_PROJECT: 'demo-dchat-' + random(6), DCHAT_DATABASE: 'dchat-lite' })
+  try { await numericRoundTrip(store) } finally { await store.close() }
+})
+
+test('image is signed, account-free, single-use even on failure, device-bound and expires in two minutes', async () => {
+  const f = await fixture({ numeric: true })
+  const a = numericClient(f)
+  const b = numericClient(f, f.b)
+  const req = f.a.signed('email_captcha')
+  const packet = await f.dispatch('email_captcha', req)
+  assert.deepEqual(Object.keys(packet).sort(), ['captcha', 'image'])
+  assert.match(packet.captcha, /^[0-9a-f]{32}$/)
+  assert.equal(Buffer.from(packet.image, 'base64').subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  await assert.rejects((await f.instance())('email_captcha', req), /replay/)
+  await assert.rejects(b.submit(packet.captcha), /captcha_expired/)
+  await assert.rejects(a.submit(packet.captcha, '9999'), /captcha_invalid/)
+  await assert.rejects(a.submit(packet.captcha), /captcha_expired/)
+  const next = await a.image()
+  f.tick(120_000)
+  await assert.rejects(a.submit(next.captcha), /captcha_expired/)
+  await assert.rejects(a.start('another@example.test'), /account_denied/)
+  assert.equal(f.sent.length, 0)
+  const { challenge } = await a.start()
+  const item = f.store.inspect().get('dchat_expiring/challenge_' + challenge)
+  assert.match(item.proof, /^[0-9a-f]{64}$/)
+  assert.equal(item.until, f.clock() + 300_000)
+  const stored = JSON.stringify([...f.store.inspect()])
+  for (const s of ['"012345"', '"0123"', alice]) assert.ok(!stored.includes(s))
+})
+
+test('five failed attempts persist across restarts, resend replaces old challenge and consumes daily quota', async () => {
+  const f = await fixture({ numeric: true })
+  const a = numericClient(f)
+  const first = await a.start()
+  for (let i = 0; i < 5; i++) {
+    const client = numericClient(f, f.a, await f.instance())
+    await assert.rejects(client.finish(first.challenge, '999999'), i === 4 ? /code_locked/ : /code_invalid/)
+  }
+  await assert.rejects(a.finish(first.challenge), /email_expired/)
+  await assert.rejects(a.start(), /email_limit/)
+  f.tick(60_000)
+  const second = await a.start()
+  f.tick(60_000)
+  const third = await a.start()
+  await assert.rejects(a.finish(second.challenge), /email_expired/)
+  f.tick(300_000)
+  await assert.rejects(a.finish(third.challenge), /email_expired/)
+  await assert.rejects(a.start(), /email_limit/)
+  assert.equal(f.sent.length, 3)
+})
+
+test('private and invite policies reject bypasses, wrong formats, mixed proofs and legacy fallback', async () => {
+  const f = await fixture({ numeric: true, mode: 'invite' })
+  const a = numericClient(f)
+  await assert.rejects(a.start(), /invalid_invite/)
+  await assert.rejects(f.a.start(alice, f.invite()), /code_required/)
+  await assert.rejects(a.call('enroll', { ...f.a.keys, invite: f.invite() }), /email_required/)
+  await assert.rejects(a.call('email_captcha', { email: alice }), /bad_request/)
+  await assert.rejects(a.submit(random(16), 1234), /captcha_invalid/)
+  const { challenge } = await a.start(alice, f.invite())
+  await assert.rejects(a.finish(challenge, 123456), /code_invalid/)
+  await assert.rejects(a.finish(challenge, '１２３４５６'), /code_invalid/)
+  await assert.rejects(f.a.login(challenge, 'example'), /code_required/)
+  await assert.rejects(a.call('email_login', { ...f.a.keys, email: alice, challenge, link: 'test', code: '012345' }), /bad_request/)
+  assert.deepEqual(f.calls, [])
+  await assert.rejects(numericClient(await fixture()).image(), /legacy_only/)
+  const empty = await fixture({ numeric: true, names: [] })
+  await assert.rejects(numericClient(empty).image(), /email_disabled/)
+  assert.equal(empty.sent.length, 0)
+  const auth = emailAuth(f.store, f.env)
+  await assert.rejects(auth.preflight('email_captcha', {}, f.a.id, f.clock()), /code_unavailable/)
+  assert.throws(() => emailAuth(f.store, { ...f.env, DCHAT_EMAIL_METHOD: 'unknown' }), /Unsupported/)
+})
+
+test('sender failures are redacted and rate limited, and image requests are bounded', async () => {
+  const f = await fixture({ numeric: true, delivery: async email => { throw new Error(email) } })
+  const a = numericClient(f)
+  await assert.rejects(a.start(), { message: 'code_unavailable' })
+  await assert.rejects(a.start(), /email_limit/)
+  for (let i = 2; i < 10; i++) await a.image()
+  await assert.rejects(a.image(), /rate_limit/)
+  f.tick(300_000)
+  await a.image()
+})
+
+test('link and numeric clients share the existing account ID and friend code after upgrade', async () => {
+  const f = await fixture()
+  const old = await f.a.start()
+  const first = await f.a.login(old.challenge, f.sent[0].link)
+  f.tick(60_000)
+  f.env.DCHAT_EMAIL_METHOD = 'code'
+  const b = numericClient(f, f.b, await f.instance())
+  const { challenge } = await b.start()
+  const second = await b.finish(challenge)
+  assert.equal(second.me.code, first.me.code)
+  assert.deepEqual(second.devices.sort(), [f.a.id, f.b.id].sort())
+})
+
+test('open registration accepts an unlisted mailbox only after both checks and keeps contacts private', async () => {
+  const f = await fixture({ mode: 'open', numeric: true, names: [] })
+  const a = numericClient(f)
+  const b = numericClient(f, f.b)
+  const user = 'new@example.test'
+  await assert.rejects(f.a.start(user), /code_required/)
+  await assert.rejects(a.call('enroll', { ...f.a.keys, invite: f.invite() }), /email_required/)
+  await assert.rejects(a.submit((await a.image()).captcha, '1234', user), /captcha_invalid/)
+  assert.equal(f.sent.length, 0)
+  const one = await a.start(user)
+  await assert.rejects(a.finish(one.challenge, '333333', user), /code_invalid/)
+  const first = await a.finish(one.challenge, f.sent[0].code, user)
+  const second = await b.start('second@example.test')
+  const two = await b.finish(second.challenge, f.sent[1].code, 'second@example.test')
+  assert.notEqual(first.me.code, two.me.code)
+  assert.deepEqual(two.friends, [])
+  assert.deepEqual((await a.call('directory', {})).friends, [])
+  assert.throws(() => emailAuth(f.store, { ...f.env, DCHAT_EMAIL_METHOD: 'link' }), /requires email codes/)
+  assert.equal(f.calls.length, 0)
+})
+
+test('open verification attempts have an independent daily budget shared across replicas', async () => {
+  const f = await fixture({ mode: 'open', numeric: true, names: [] })
+  const path = 'dchat_control/openLoginRequests'
+  const a = numericClient(f)
+  const { challenge } = await a.start()
+  await a.finish(challenge)
+  assert.equal(f.store.inspect().get(path).used, 10)
+  await f.store.transaction(async tx => tx.set(path, { day: Math.floor(f.clock() / 86400000), used: 600 }))
+  const other = numericClient(f, f.a, await f.instance())
+  await assert.rejects(other.image(), /daily_limit/)
+  assert.equal((await other.call('directory', {})).me.peer, f.a.id)
+  f.tick(86400000)
+  await other.image()
+  assert.equal(f.store.inspect().get(path).used, 10)
 })

@@ -1,7 +1,10 @@
 //! Optional Cloud Run transport. Nothing here is initialized in P2P-only mode.
 use crate::capsule;
 use anyhow::{bail, ensure, Context, Result};
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD as B64},
+    Engine,
+};
 use iroh::{PublicKey, SecretKey};
 use reqwest::{redirect, Client};
 use serde::Deserialize;
@@ -82,6 +85,52 @@ impl std::fmt::Display for Denied {
     }
 }
 impl std::error::Error for Denied {}
+
+#[derive(Debug)]
+pub(crate) struct LoginExpired(&'static str);
+
+impl std::fmt::Display for LoginExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for LoginExpired {}
+
+pub(crate) enum EmailProof<'a> {
+    Code(&'a str),
+    Link(&'a str),
+}
+
+fn challenge_ok(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+// Only hand a bounded PNG to the panel. Never relay arbitrary server fields,
+// data URLs or an unbounded image size from a user-supplied mailbox.
+fn captcha_response(data: Value) -> Result<Value> {
+    const BAD: &str = "图形验证码无效，请刷新重试";
+    let id = data["captcha"].as_str().context(BAD)?;
+    let image = data["image"].as_str().context(BAD)?;
+    ensure!(challenge_ok(id) && image.len() <= 96 * 1024, BAD);
+    let png = STANDARD.decode(image).context(BAD)?;
+    ensure!(
+        png.len() >= 57
+            && png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+            && png.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82"),
+        BAD
+    );
+    let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    ensure!(
+        (1..=1024).contains(&width) && (1..=384).contains(&height),
+        BAD
+    );
+    Ok(json!({"captcha":id,"image":image}))
+}
+
 #[derive(Deserialize)]
 pub struct Packet {
     pub id: Uuid,
@@ -138,9 +187,17 @@ impl Mailbox {
         let proof = sk.sign(
             format!("dchat-lite-v1\n{action}\n{device}\n{ts}\n{nonce}\n{payload}").as_bytes(),
         );
-        let mut response=self.client.post(format!("{}/v1/{action}",self.url)).json(&json!({
+        let mut request = self.client.post(format!("{}/v1/{action}",self.url)).json(&json!({
             "device":device,"ts":ts,"nonce":nonce,"payload":payload,"signature":hex::encode(proof.to_bytes())
-        })).send().await.context("无法连接私有信箱，请检查网络后重试")?;
+        }));
+        // The first mail delivery may have to wait for a sender cold start.
+        if action == "email_start" {
+            request = request.timeout(Duration::from_secs(15));
+        }
+        let mut response = request
+            .send()
+            .await
+            .context("无法连接私有信箱，请检查网络后重试")?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.context("信箱响应中断")? {
             ensure!(bytes.len() + chunk.len() <= 131072, "信箱响应过大");
@@ -159,7 +216,16 @@ impl Mailbox {
                     "account_denied" =>
                         return Err(Denied("此账号无权访问，请联系信箱管理员").into()),
                     "account_limit" => "此信箱已达账号上限，请联系信箱管理员",
-                    "email_expired" => "邮件链接已过期或已使用，请重新获取",
+                    "email_expired" | "code_expired" =>
+                        return Err(LoginExpired("邮箱验证已过期或已使用，请重新获取").into()),
+                    "captcha_invalid" => "图形验证码有误，请刷新后重试",
+                    "captcha_expired" => "图形验证码已过期，请刷新后重试",
+                    "code_invalid" => "邮箱验证码有误，请检查后重试",
+                    "code_locked" =>
+                        return Err(LoginExpired("验证码错误次数过多，请重新获取").into()),
+                    "code_required" => "请使用邮箱验证码登录",
+                    "code_unavailable" => "邮箱验证码服务暂不可用，请稍后重试",
+                    "legacy_only" => "此信箱仅支持旧版邮件链接登录",
                     "email_unverified" => "邮件链接无法验证，请使用本次收到的完整链接",
                     "email_limit" => "邮件发送次数已达上限，请稍后再试",
                     "email_unavailable" => "邮箱验证服务暂时不可用，请稍后重试",
@@ -179,6 +245,8 @@ impl Mailbox {
                     "request_changed" => "申请或好友关系已变更，请刷新",
                     "request_limit" => "好友申请过于频繁或待处理申请已满，请稍后再试",
                     "not_friends" => "双方确认好友后才能使用离线信箱收发消息",
+                    "not_found" if action == "email_captcha" =>
+                        "请将信箱升级到支持邮箱验证码的版本",
                     "not_found" => "请将私有信箱升级到支持好友的版本",
                     "rate_limit" => "请求过多，请稍后再试",
                     "daily_limit" => "信箱今日额度已用完",
@@ -195,26 +263,41 @@ impl Mailbox {
         self.register(sk, invite, None).await?;
         Ok(())
     }
+    pub(crate) async fn email_captcha(&self, sk: &SecretKey) -> Result<Value> {
+        captcha_response(self.request(sk, "email_captcha", json!({})).await?)
+    }
+
     pub(crate) async fn email_start(
         &self,
         sk: &SecretKey,
         email: &str,
         invite: Option<Invitation>,
+        captcha: Option<(&str, &str)>,
     ) -> Result<String> {
         let mut body = json!({"email":email});
+        if let Some((id, answer)) = captcha {
+            ensure!(challenge_ok(id), "请刷新图形验证码");
+            ensure!(
+                answer.len() == 4 && answer.bytes().all(|b| b.is_ascii_digit()),
+                "请输入 4 位图形验证码"
+            );
+            body["captcha"] = json!(id);
+            body["answer"] = json!(answer);
+        }
         if let Some(invite) = invite {
             ensure!(self.url == invite.url, "邀请与登录信箱地址不符");
             body["invite"] = json!(invite.token);
         }
         let data = self.request(sk, "email_start", body).await?;
+        // Legacy mailboxes omitted the method. Never downgrade an OTP request.
+        let matches = if captcha.is_some() {
+            data["method"] == "code"
+        } else {
+            data.get("method").is_none() || data["method"] == "link"
+        };
+        ensure!(matches, "信箱返回的登录方式不符，请核对服务版本");
         let challenge = data["challenge"].as_str().context("验证请求无效")?;
-        ensure!(
-            challenge.len() == 32
-                && challenge
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f')),
-            "验证请求无效"
-        );
+        ensure!(challenge_ok(challenge), "验证请求无效");
         Ok(challenge.to_owned())
     }
 
@@ -223,12 +306,15 @@ impl Mailbox {
         sk: &SecretKey,
         email: &str,
         challenge: &str,
-        link: &str,
+        proof: EmailProof<'_>,
         name: &str,
     ) -> Result<Value> {
         let (public, sig) = capsule::signed_box(sk);
-        let mut body =
-            json!({"email":email,"challenge":challenge,"link":link,"box":public,"keySig":sig});
+        let mut body = json!({"email":email,"challenge":challenge,"box":public,"keySig":sig});
+        match proof {
+            EmailProof::Code(code) => body["code"] = json!(code),
+            EmailProof::Link(link) => body["link"] = json!(link),
+        }
         if !name.is_empty() {
             body["name"] = json!(name);
         }
@@ -310,6 +396,33 @@ impl Mailbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captcha_only_exposes_a_fixed_id_and_bounded_png() -> Result<()> {
+        let id = "ab".repeat(16);
+        let image = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let safe = json!({"captcha":id,"image":image});
+        let mut extra = safe.clone();
+        extra["answer"] = json!("1234");
+        assert_eq!(captcha_response(extra)?, safe);
+        for invalid in [json!(id.to_uppercase()), json!("a".repeat(31)), json!(54)] {
+            assert!(captcha_response(json!({"captcha":invalid,"image":image})).is_err());
+        }
+        let mut oversized = STANDARD.decode(image)?;
+        oversized[16..20].copy_from_slice(&1025u32.to_be_bytes());
+        for invalid in [
+            json!(true),
+            json!(format!("data:image/png;base64,{image}")),
+            json!(STANDARD.encode("<svg/>")),
+            json!(STANDARD.encode(oversized)),
+            json!(STANDARD.encode([0u8; 80 * 1024])),
+            json!("invalid-base64"),
+        ] {
+            assert!(captcha_response(json!({"captcha":id,"image":invalid})).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn restrict_invitation_hosts() {
         for bad in [

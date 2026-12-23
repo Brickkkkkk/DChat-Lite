@@ -69,7 +69,10 @@ with tempfile.TemporaryDirectory() as work:
         directory = data["directory"]
         assert directory["me"] is None and directory["active"] is None
         assert not any(directory[k] for k in ("friends","incoming","outgoing","devices","busy","synced",
-                                             "revoked","emailPending","emailSession","emailUrl"))
+                                             "revoked","emailPending","emailSession","emailUrl","emailMethod"))
+        captcha = json.dumps({"url":"http://127.0.0.1:17643"})
+        assert http("/api/contacts/email_captcha",dict(h,Origin="https://example.invalid"),captcha)[0]==403
+        assert http("/api/contacts/email_captcha",{"Content-Type":"application/json"},captcha)[0]==403
         start = json.dumps({"url":"http://127.0.0.1:17643","email":"demo@example.test"})
         login = json.dumps({"session":"00000000-0000-4000-8000-000000000000", "name":"",
                             "link":"https://demo.firebaseapp.com/__/auth/action?mode=signIn&oobCode=example"})
@@ -80,6 +83,10 @@ with tempfile.TemporaryDirectory() as work:
         assert http("/api/contacts/register",{"Content-Type":"application/json"},registration)[0]==403
         for action, payload in (
             ("register",registration), ("register", '{"name":" "}'),
+            ("email_captcha",captcha),
+            ("email_captcha",json.dumps({"url":"https://a.run.app","email":"demo@example.test"})),
+            ("email_start",json.dumps({"url":"https://a.run.app","email":"demo@example.test","captcha":"a"*32,"answer":1234})),
+            ("email_login",json.dumps({"session":json.loads(login)["session"], "code":"001234"})),
             ("email_start",start), ("email_start",json.dumps({"url":"https://a.run.app/evil","email":"demo@example.test"})),
             ("email_start",json.dumps({"url":"https://foo.run.app","email":"invalid"})),
             ("email_login",login), ("email_login",json.dumps(dict(json.loads(login),url="https://x.run.app"))),

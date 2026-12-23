@@ -42,14 +42,17 @@ export function mailboxServer(dispatch, clock = Date.now) {
           return res.end()
         }
       }
-      if (req.method === 'GET' && req.url === '/health') return respond(res, 200, { ok: true })
+      if (req.method === 'GET' && req.url === '/health') {
+        res.setHeader('X-DeepChat-Email-Code', '1')
+        return respond(res, 200, { ok: true })
+      }
       const now = Math.floor(clock() / 60_000)
       if (minute !== now) {
         minute = now
         requests = 0
         enrollments = 0
       }
-      const route = /^\/v1\/(email_start|email_login|revoke|enroll|key|send|poll|ack|leave|profile|directory|request|accept|decline|cancel|remove)$/.exec(req.url)
+      const route = /^\/v1\/(email_captcha|email_start|email_login|revoke|enroll|key|send|poll|ack|leave|profile|directory|request|accept|decline|cancel|remove)$/.exec(req.url)
       if (!route || req.method !== 'POST') throw new Failure(404, 'not_found')
       // Reject bursts before parsing bodies or checking signatures. Separate
       // the public registration budget so it can't consume the chat budget.

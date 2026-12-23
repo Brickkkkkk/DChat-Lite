@@ -4,9 +4,16 @@ const errors = {
   email_disabled: '管理员还没启用邮箱登录或填写允许名单。',
   account_denied: '该邮箱或设备暂不可用，请联系管理员。',
   email_required: '请先使用允许的邮箱登录。', email_expired: '本次验证已失效，请重新申请邮件。',
-  email_invalid: '请核对邮箱并复制本次邮件里的完整登录链接。', email_unverified: '验证未通过，请重新申请邮件。',
+  email_invalid: '邮箱验证信息有误，请核对后重试。', email_unverified: '验证未通过，请重新申请邮件。',
   email_limit: '发信过于频繁或已达今日上限，请稍后再试。',
   email_unavailable: '暂时无法发信，请联系管理员检查邮件服务。',
+  captcha_invalid: '图形码有误，请换一张再试。',
+  captcha_expired: '图形码已过期或已使用，请换一张。',
+  code_invalid: '邮箱验证码有误，请核对最新邮件中的 6 位数字。',
+  code_locked: '错误次数已达上限，请重新获取验证码。',
+  code_required: '请使用图形验证和邮箱验证码登录。',
+  code_unavailable: '验证码服务暂不可用，请联系管理员。',
+  legacy_only: '此服务仅支持邮件链接。请从「更多方式」选择旧版登录。',
   device_limit: '已达设备数量上限，请先退出不用的设备。', account_limit: '此信箱的账号已满。',
   device_conflict: '本机身份已绑定另一个账号，请使用原邮箱。', device_changed: '设备已变更，请刷新。',
   registration_limit: '今日的注册名额已用完，请稍后重试。', invalid_invite: '请核对邀请是否过期。',
@@ -22,6 +29,32 @@ const problem = code => Object.assign(new Error(errors[code] || '信箱请求失
 const validHost = url => typeof url === 'string' && url.length <= 260 &&
   /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app$/.test(url)
 const roomKey = 'deepchat-friend-mailbox-v1'
+
+export function mailboxAddress(raw) {
+  const address = raw.trim().replace(/\/$/, '')
+  if (!validHost(address)) throw new Error('请输入可信的 Cloud Run HTTPS 根地址。')
+  return address
+}
+
+export function parseInvite(raw) {
+  try {
+    const value = /^dchat-invite-v1\.([A-Za-z0-9_-]{1,1024})$/.exec(raw.trim())?.[1]
+    const data = JSON.parse(atob(value.replace(/-/g, '+').replace(/_/g, '/')))
+    if (!validHost(data.url) || typeof data.token !== 'string' || !data.token) throw new Error()
+    return data
+  } catch { throw problem('invalid_invite') }
+}
+
+function captchaImage(image) {
+  if (typeof image !== 'string' || image.length > 65536 || image.length % 4 ||
+      !/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(image)) throw problem('bad_response')
+  const header = atob(image.slice(0, 32))
+  if (header.length !== 24 || header.slice(8, 16) !== '\x00\x00\x00\rIHDR') throw problem('bad_response')
+  const dimensions = new DataView(Uint8Array.from(header, c => c.charCodeAt(0)).buffer)
+  const width = dimensions.getUint32(16), height = dimensions.getUint32(20)
+  if (!width || !height || width > 1024 || height > 512) throw problem('bad_response')
+  return 'data:image/png;base64,' + image
+}
 
 // Store the phone identity separately from all remote-agent credentials. The
 // wrapping key is non-extractable and lives in the app's isolated IndexedDB.
@@ -108,12 +141,12 @@ export function createSession(identity, storage, transport = post) {
   const { device, box, keySig } = identity
   let url = storage.getItem(roomKey) || ''
   if (!validHost(url)) url = ''
-  let login = null, generation = 0, roster = null
+  let login = null, puzzle = null, generation = 0, roster = null
   const received = new Set()
   const reset = () => {
     ++generation
     url = ''
-    login = roster = null
+    puzzle = login = roster = null
     received.clear()
     storage.removeItem(roomKey)
   }
@@ -136,39 +169,78 @@ export function createSession(identity, storage, transport = post) {
     if (!chat) throw problem('not_friends')
     return chat.id
   }
+  async function start(address, email, invite, method, answer) {
+    if (url) throw problem('device_conflict')
+    address = mailboxAddress(address)
+    const body = { email: email.trim() }
+    if (invite.trim()) {
+      const data = parseInvite(invite)
+      if (data.url !== address) throw problem('invalid_invite')
+      body.invite = data.token
+    }
+    if (method === 'code') {
+      if (!puzzle || puzzle.address !== address || Date.now() >= puzzle.until) throw problem('captcha_expired')
+      if (typeof answer !== 'string' || !/^[0-9]{4}$/.test(answer)) throw problem('captcha_invalid')
+      Object.assign(body, { captcha: puzzle.id, answer })
+    }
+    puzzle = login = null
+    const serial = ++generation
+    const result = await invoke(address, 'email_start', body)
+    if (serial !== generation || typeof result?.challenge !== 'string' ||
+        !/^[0-9a-f]{32}$/.test(result.challenge)) throw problem('email_expired')
+    // A successful legacy response must never silently switch the code flow.
+    if (method === 'code' && result.method !== 'code') throw problem('legacy_only')
+    if (method === 'link' && result.method && result.method !== 'link') throw problem('code_required')
+    const until = Date.now() + (method === 'code' ? 300000 : 600000)
+    login = { address, email: body.email, challenge: result.challenge, method, until }
+  }
   return {
     get url() { return url }, device, call,
-    async start(address, email, invite = '') {
+    async captcha(address) {
       if (url) throw problem('device_conflict')
-      address = address.trim().replace(/\/$/, '')
-      if (!validHost(address)) throw new Error('请输入可信的 Cloud Run HTTPS 根地址。')
-      const body = { email: email.trim() }
-      if (invite.trim()) {
-        try {
-          const [prefix, value, extra] = invite.trim().split('.')
-          if (prefix !== 'dchat-invite-v1' || extra !== undefined || value.length > 1024) throw new Error()
-          const token = JSON.parse(atob(value.replace(/-/g, '+').replace(/_/g, '/')))
-          if (token.url !== address || typeof token.token !== 'string') throw new Error()
-          body.invite = token.token
-        } catch { throw problem('invalid_invite') }
-      }
-      login = null
+      address = mailboxAddress(address)
+      puzzle = login = null
       const serial = ++generation
-      const result = await invoke(address, 'email_start', body)
-      if (!/^[0-9a-f]{32}$/.test(result?.challenge) || serial !== generation) throw problem('email_expired')
-      login = { address, email: body.email, challenge: result.challenge, until: Date.now() + 600000 }
+      let result
+      try { result = await invoke(address, 'email_captcha', {}) }
+      catch (error) {
+        if (error.code === 'not_found') throw problem('legacy_only')
+        throw error
+      }
+      if (serial !== generation) throw problem('captcha_expired')
+      if (typeof result?.captcha !== 'string' || !/^[0-9a-f]{32}$/.test(result.captcha)) throw problem('bad_response')
+      const image = captchaImage(result.image)
+      puzzle = { address, id: result.captcha, until: Date.now() + 120000 }
+      return image
     },
-    cancel() { if (!url) ++generation; login = null },
-    async login(name, link) {
+    startCode(address, email, answer, invite = '') {
+      return start(address, email, invite, 'code', answer)
+    },
+    startLink(address, email, invite = '') {
+      return start(address, email, invite, 'link')
+    },
+    cancel() { if (!url) ++generation; puzzle = login = null },
+    async login(name, credential) {
       const current = login
       if (!current || Date.now() >= current.until) throw problem('email_expired')
       const serial = generation
       const { address, email, challenge } = current
-      const body = { email, challenge, box, keySig, link: link.trim() }
-      if (!/^https:\/\/[a-z0-9-]+\.(firebaseapp\.com|web\.app)\/__\/auth\/(action|links)\?/.test(body.link) ||
-          body.link.length > 4096) throw problem('email_invalid')
+      const body = { email, challenge, box, keySig }
+      if (current.method === 'code') {
+        if (typeof credential !== 'string' || !/^[0-9]{6}$/.test(credential)) throw problem('code_invalid')
+        body.code = credential
+      } else {
+        body.link = credential.trim()
+        if (!/^https:\/\/[a-z0-9-]+\.(firebaseapp\.com|web\.app)\/__\/auth\/(action|links)\?/.test(body.link) ||
+            body.link.length > 4096) throw problem('email_invalid')
+      }
       if (name.trim()) body.name = name.trim()
-      const result = validateDirectory(await invoke(address, 'email_login', body), device)
+      let result
+      try { result = validateDirectory(await invoke(address, 'email_login', body), device) }
+      catch (error) {
+        if (current === login && ['code_locked', 'email_expired'].includes(error.code)) login = null
+        throw error
+      }
       if (current !== login || serial !== generation) throw problem('device_changed')
       login = null
       storage.setItem(roomKey, address)

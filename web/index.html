@@ -175,8 +175,8 @@
       <p id="profileHint"></p>
       <div id="emailFields" hidden>
         <div class="line">
-          <label for="serviceUrl">私有信箱地址</label>
-          <button type="button" id="useTicket" class="link">用邀请填入</button>
+          <label for="serviceUrl" id="serviceLabel">服务地址</label>
+          <button type="button" id="useTicket" class="link">使用邀请</button>
         </div>
         <input id="serviceUrl" type="url" spellcheck="false" autocapitalize="none" autocorrect="off" maxlength="261" placeholder="https://….run.app">
       </div>
@@ -193,8 +193,24 @@
       </div>
       <div id="emailAddress" hidden>
         <label for="email">邮箱</label>
-        <input id="email" type="email" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" placeholder="接收一次性登录链接">
-        <p>仅使用信任的信箱。私人信箱需管理员先添加你的邮箱，邀请制信箱每次登录需新邀请。未开放时仍可直接配对。</p>
+        <input id="email" type="email" autocomplete="email" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="254" placeholder="输入你的邮箱地址">
+        <div id="humanCheck">
+          <div class="line">
+            <label for="captchaAnswer">真人验证</label>
+            <button type="button" class="link" id="refreshCaptcha">换一张</button>
+          </div>
+          <div class="captchaRow">
+            <input type="text" id="captchaAnswer" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="图中 4 位数字">
+            <button type="button" id="captchaButton" aria-label="获取或更换图形验证码">
+              <img id="captchaImage" alt="图形验证码" hidden>
+              <span id="captchaPrompt">点击获取图片</span>
+            </button>
+          </div>
+        </div>
+        <div class="line serviceInfo">
+          <span>好友服务 <bdi id="serviceHost"></bdi></span>
+          <button type="button" class="link" id="changeService">更换</button>
+        </div>
       </div>
       <div id="nicknamePane">
         <label for="nickname">昵称</label>
@@ -202,26 +218,41 @@
       </div>
       <p id="profilePrivacy">好友码无法公开搜索。申请双方和好友可见昵称，信箱管理员可见昵称、设备码和好友关系。</p>
       <button id="saveProfile" class="primary" type="submit">注册并加入信箱</button>
-      <button id="chooseInvite" class="action link" type="button" hidden>仅用邀请注册单设备账号</button>
+      <details id="otherMethods" hidden>
+        <summary>更多登录方式</summary>
+        <button id="switchMethod" class="action link" type="button">使用邮件链接（旧版服务）</button>
+        <button id="chooseInvite" class="action link" type="button" hidden>仅用邀请注册单设备账号</button>
+      </details>
       <button id="bindEmail" class="action link" type="button" hidden>用邮箱在多台设备登录</button>
       <button id="cancelEdit" class="action" type="button" hidden>返回</button>
     </form>
     <form id="loginForm" autocomplete="off" hidden>
-      <p>在邮件中右键点击登录按钮，选择「复制链接地址」，再粘贴到这里。请勿打开链接、转发或交给 AI。</p>
-      <output class="code" id="loginHost"></output>
-      <div id="loginNamePane">
-        <label for="loginName">注册昵称 <small>已有账号请留空</small></label>
-        <input id="loginName" type="text" spellcheck="false" placeholder="新用户填写 1 至 20 个字">
+      <div id="codeLogin" hidden>
+        <p id="codeRecipient"></p>
+        <label for="emailCode">邮箱验证码</label>
+        <input id="emailCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="输入 6 位数字" aria-describedby="codeHelp">
+        <p id="codeHelp">5 分钟内有效。请勿转发或提供给 AI。</p>
       </div>
-      <label for="loginLink">邮件中的一次性登录链接</label>
-      <input id="loginLink" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" placeholder="粘贴完整链接，10 分钟内有效">
-      <div id="linkPreview" class="line" hidden>
-        <span>已粘贴登录链接</span>
-        <button type="button" id="replaceLink" class="link">重新粘贴</button>
+      <div id="linkLogin" hidden>
+        <p>在邮件中右键点击登录按钮，选择「复制链接地址」，再粘贴到这里。请勿打开链接、转发或交给 AI。</p>
+        <div id="loginNamePane">
+          <label for="loginName">注册昵称 <small>已有账号请留空</small></label>
+          <input id="loginName" type="text" spellcheck="false" placeholder="新用户填写 1 至 20 个字">
+        </div>
+        <label for="loginLink">邮件中的一次性登录链接</label>
+        <input id="loginLink" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" autocorrect="off" placeholder="粘贴完整链接，10 分钟内有效">
+        <div id="linkPreview" class="line" hidden>
+          <span>已粘贴登录链接</span>
+          <button type="button" id="replaceLink" class="link">重新粘贴</button>
+        </div>
+        <p>请核对下方服务地址。未收到邮件时，请检查垃圾邮件或取消后重试。</p>
       </div>
-      <p>请核对上方信箱地址。未收到邮件时，请检查垃圾邮件或取消后重试。</p>
+      <div class="serviceInfo">好友服务 <bdi id="loginHost"></bdi></div>
       <button type="submit" class="primary" id="finishLogin">确认登录</button>
-      <button type="button" class="action" id="cancelLogin">取消登录</button>
+      <div class="line">
+        <button type="button" class="link" id="cancelLogin">更换邮箱</button>
+        <button type="button" class="link" id="resendCode">重新发送</button>
+      </div>
     </form>
     <div id="addressBook" hidden>
       <div id="profileCard">

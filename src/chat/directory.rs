@@ -178,6 +178,9 @@ impl Directory {
         view["revoked"] = json!(self.revoked);
         view["emailUrl"] = json!(self.pending.as_ref().map(|p| &p.mailbox.url));
         view["emailSession"] = json!(self.pending.as_ref().map(|p| &p.session));
+        view["emailMethod"] = json!(self.pending.as_ref().map(|p| p.method));
+        view["emailResendInMs"] =
+            json!(self.pending.as_ref().and_then(login::Pending::resend_in_ms));
         view
     }
 

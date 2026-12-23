@@ -15,6 +15,9 @@ let transcript = [], lastDay = '';
 let directory = { me: null, friends: [], incoming: [], outgoing: [] };
 let contactPage = '', target = null, listVersion = '', deviceVersion = '';
 let viaTicket = false, contactTicket = '', loginLink = '';
+let selectedService = '', legacyEmail = false, recipient = '', usedTicket = false;
+let captchaId = '', captchaRevision = 0, loadingCaptcha = false, captchaTimer;
+let resendAt = 0, resendTimer;
 let contactMessage = '', contactIssue = '';
 
 function say(node, value) {
@@ -184,9 +187,23 @@ function refresh(data) {
   const next = data.directory || { me: null, friends: [], incoming: [], outgoing: [] };
   const changed = me !== data.me || peer !== (data.peer || '') || directory.active !== next.active;
   if (me && (me !== data.me || (!busy && mailboxUrl !== (data.cloud?.url || '')))) closeContacts();
-  if (contacts.open && directory.emailSession !== next.emailSession) {
-    clearRegistration();
-    if (!busy && directory.emailPending) contactIssue = '验证请求已更改或过期，请重新核对。';
+  if (directory.emailSession !== next.emailSession) {
+    const remaining = next.emailResendInMs;
+    const waitMs = Number.isSafeInteger(remaining) && remaining >= 0 && remaining <= 60000 ? remaining : 60000;
+    resendAt = next.emailMethod === 'code' ? Date.now() + waitMs : 0;
+    if (contacts.open) {
+      const expired = !busy && directory.emailMethod === 'code' && !next.emailPending && next.error;
+      const invite = usedTicket;
+      clearRegistration();
+      if (expired) {
+        // Keep the confirmed destination visible, without contacting it again.
+        contactPage = 'email';
+        viaTicket = invite;
+        if (!invite) selectedService = directory.emailUrl;
+        contactIssue = next.error;
+      } else if (!busy && directory.emailPending) contactIssue = '验证请求已更改或过期，请重新核对。';
+    }
+    usedTicket = false;
   }
   if (pending === 'cloud/leave' && (emailAccount() !== Boolean(next.devices?.includes(data.me)) ||
       directory.revoked !== next.revoked || directory.synced !== next.synced)) confirmAction();
@@ -394,10 +411,74 @@ function clearLink() {
   el('loginLink').hidden = false;
   el('linkPreview').hidden = true;
 }
+function emailService() {
+  return selectedService || (viaTicket ? '' : mailboxUrl);
+}
+function clearCaptcha() {
+  ++captchaRevision;
+  clearTimeout(captchaTimer);
+  loadingCaptcha = false;
+  captchaId = el('captchaAnswer').value = '';
+  el('captchaImage').hidden = true;
+  el('captchaImage').removeAttribute('src');
+  el('captchaPrompt').hidden = false;
+  say(el('captchaPrompt'), '点击获取图片');
+}
+async function loadCaptcha() {
+  const url = emailService();
+  if (!contacts.open || contactView() !== 'email' || legacyEmail || !mailboxPattern.test(url)) return;
+  clearCaptcha();
+  const ticket = captchaRevision;
+  loadingCaptcha = true;
+  say(el('captchaPrompt'), '正在加载…');
+  contactNotice();
+  try {
+    // Until the user submits the form, send only the confirmed service origin.
+    const { captcha, image } = await request('contacts/email_captcha', { url });
+    if (ticket !== captchaRevision) return;
+    if (typeof captcha !== 'string' || !/^[a-f0-9]{32}$/.test(captcha) ||
+        typeof image !== 'string' || image.length > 96 * 1024 || image.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(image) || !atob(image).startsWith('\x89PNG\r\n\x1a\n')) {
+      throw new Error('图形验证码格式有误，请重新获取。');
+    }
+    const img = el('captchaImage');
+    img.src = 'data:image/png;base64,' + image;
+    await img.decode();
+    if (ticket !== captchaRevision) return;
+    img.hidden = false;
+    el('captchaPrompt').hidden = true;
+    captchaId = captcha;
+    loadingCaptcha = false;
+    captchaTimer = setTimeout(() => {
+      clearCaptcha();
+      say(el('captchaPrompt'), '已过期，换一张');
+      contactControls();
+    }, 120000);
+    contactControls();
+  } catch (e) {
+    if (ticket !== captchaRevision) return;
+    clearCaptcha();
+    contactNotice('', e.name === 'Error' ? e.message : '图片加载失败，请点击重新获取。');
+  }
+}
+function updateResend(locked) {
+  clearTimeout(resendTimer);
+  if (directory.emailMethod !== 'code' || !directory.emailPending || !contacts.open) return;
+  const seconds = Math.ceil((resendAt - Date.now()) / 1000);
+  el('resendCode').disabled = locked || seconds > 0;
+  say(el('resendCode'), seconds > 0 ? `${seconds} 秒后重发` : '重新发送');
+  if (seconds > 0) resendTimer = setTimeout(() => updateResend(!ready || busy || directory.busy), 1000);
+}
 function clearRegistration() {
   clearLink();
   clearTicket();
-  viaTicket = false;
+  clearCaptcha();
+  clearTimeout(resendTimer);
+  viaTicket = legacyEmail = false;
+  selectedService = recipient = el('emailCode').value = '';
+  say(el('codeRecipient'), '');
+  say(el('serviceHost'), '');
+  el('otherMethods').open = false;
   el('serviceUrl').value = el('email').value = el('loginName').value = el('nickname').value = '';
   say(el('loginHost'), '');
 }
@@ -433,12 +514,21 @@ function contactControls() {
   for (const button of contacts.querySelectorAll('button:not(#hideContacts)')) {
     button.disabled = locked;
   }
-  el('saveProfile').disabled = locked || (checking && (!mailboxUrl || !el('emailFields').hidden));
+  const email = !el('emailAddress').hidden && !el('profileForm').hidden;
+  el('saveProfile').disabled = locked || (checking && (!mailboxUrl || contactView() === 'email')) ||
+    (email && !legacyEmail && !captchaId);
+  el('captchaButton').disabled = el('refreshCaptcha').disabled = locked || loadingCaptcha;
+  el('refreshCaptcha').hidden = !captchaId;
+  el('captchaAnswer').disabled = busy || !captchaId;
+  el('emailCode').disabled = busy || directory.emailMethod !== 'code';
+  updateResend(locked);
   el('finishLogin').disabled = locked || checking || !directory.emailSession || !directory.emailUrl;
   el('serviceUrl').disabled = busy || el('emailFields').hidden || viaTicket;
-  el('email').disabled = busy || el('emailFields').hidden;
+  el('email').disabled = busy || !email;
   for (const id of ['nickname', 'ticket', 'codeEntry', 'loginName', 'loginLink']) el(id).disabled = busy;
-  const issue = !ready ? '本机服务未连接，正在重试…' : contactIssue || directory.error;
+  // A read-only challenge refresh does not clear the last failed write in the directory.
+  const issue = !ready ? '本机服务未连接，正在重试…' : contactIssue ||
+    (email && (loadingCaptcha || captchaId || legacyEmail) ? '' : directory.error);
   error('contactError', issue);
   const fetching = directory.busy || contactView() === 'waiting';
   const status = busy ? '正在处理…' : fetching ? '正在同步好友…' : contactMessage;
@@ -577,42 +667,54 @@ function contactView() {
 }
 function drawProfile(view) {
   const email = view === 'email';
-  el('emailFields').hidden = el('emailAddress').hidden = !email;
+  const service = emailService();
+  const setup = email && !service;
+  el('emailFields').hidden = !setup;
+  el('emailAddress').hidden = !email || setup;
+  el('humanCheck').hidden = legacyEmail;
+  el('otherMethods').hidden = !email;
   el('nicknamePane').hidden = email;
-  el('newAccount').hidden = !(view === 'invite' || (email && viaTicket));
+  el('newAccount').hidden = !(view === 'invite' || (setup && viaTicket));
   el('chooseInvite').hidden = !email || Boolean(mailboxUrl);
   el('bindEmail').hidden = view !== 'profile';
   el('cancelEdit').hidden = !(view === 'rename' || view === 'invite' || (email && mailboxUrl && !directory.revoked));
   say(el('cancelEdit'), view === 'invite' ? '改用邮箱登录' : '返回');
-  say(el('saveProfile'), email ? '发送登录邮件' : view === 'rename' ? '保存昵称' :
-    mailboxUrl ? '生成好友码' : '注册并加入信箱');
+  el('profilePrivacy').hidden = email;
   if (email) {
-    el('serviceUrl').readOnly = Boolean(mailboxUrl);
     el('serviceUrl').hidden = viaTicket;
-    say(el('useTicket'), viaTicket ? (mailboxUrl ? '不用邀请' : '手动填写') : '用邀请填入');
-    if (mailboxUrl) el('serviceUrl').value = mailboxUrl;
+    el('serviceLabel').hidden = viaTicket;
+    say(el('useTicket'), viaTicket ? (mailboxUrl ? '不用邀请' : '手动填写') : '使用邀请');
+    say(el('serviceHost'), service.replace(/^https:\/\//, ''));
+    say(el('changeService'), !mailboxUrl ? '更换' : viaTicket ? '更换邀请' : '使用邀请');
+    say(el('switchMethod'), legacyEmail ? '使用邮箱验证码' : '使用邮件链接（旧版服务）');
+    say(el('saveProfile'), setup ? '下一步' : legacyEmail ? '发送登录链接' : '发送邮箱验证码');
+    say(el('profileHint'), setup ? '请向可信的管理员索取服务地址或邀请。'
+      : directory.me ? '验证后可在其他设备上用这个邮箱登录。'
+      : '首次登录自动注册，昵称可稍后修改。');
+    return;
   }
-  say(el('profileHint'), email
-    ? (directory.me ? '绑定后可在其他设备上登录。' : '首次登录后本机将绑定该邮箱。') +
-      '多台设备共享昵称和好友，聊天记录各自保留。'
-    : view === 'rename' ? '好友和收到申请的人会看到新昵称。'
+  say(el('saveProfile'), view === 'rename' ? '保存昵称' :
+    mailboxUrl ? '生成好友码' : '注册并加入信箱');
+  say(el('profileHint'), view === 'rename' ? '好友和收到申请的人会看到新昵称。'
     : mailboxUrl ? '请先收完原有留言。开通后旧留言将无法领取，双方互加好友后可以继续投递。'
     : '向信箱管理员索取邀请，每份邀请只能注册一次，10 分钟内有效。注册后可再绑定邮箱。');
 }
 function updateContacts() {
   const { me: account, friends, incoming, outgoing, active, emailPending } = directory;
+  const code = directory.emailMethod === 'code';
   say(el('requestCount'), String(incoming.length));
   el('requestCount').hidden = !incoming.length;
   el('friends').setAttribute('aria-label', incoming.length ? `好友，${incoming.length} 条新申请` : '好友');
   say(el('accountTitle'), emailPending ? '继续邮箱验证' : directory.revoked ? '重新登录' :
     account ? '我的好友' : mailboxUrl ? '开通好友功能' : '注册或登录');
-  say(el('accountHint'), emailPending ? '粘贴邮件中的一次性登录链接' : directory.revoked ? '本机已退出信箱' : account
+  say(el('accountHint'), emailPending ? (code ? '输入 6 位邮箱验证码' : '粘贴邮件中的一次性登录链接') : directory.revoked ? '本机已退出信箱' : account
     ? (incoming.length ? `${incoming.length} 条申请待处理` : `${friends.length} 位好友 · 点击添加或聊天`)
     : mailboxUrl ? '设置昵称，生成你的好友码' : '添加好友，在多台设备间同步联系人');
   if (!contacts.open) return;
   const view = contactView();
   const titles = {
-    book: '好友', waiting: '好友', email: account ? '绑定邮箱' : '邮箱注册或登录',
+    book: '好友', waiting: '好友', email: !emailService() ? '连接好友服务' :
+      legacyEmail ? '邮件链接登录（旧版）' : account ? '绑定邮箱' : '邮箱登录',
     login: '验证邮箱', invite: '邀请注册', profile: '开通好友功能', rename: '修改昵称',
     remove: '删除好友？', select: '选择聊天设备', devices: '已登录的设备', revoke: '让这台设备退出？'
   };
@@ -628,9 +730,13 @@ function updateContacts() {
   el('backToPair').hidden = !active || view !== 'book';
   if (view === 'waiting') return;
   if (view === 'login') {
-    say(el('loginHost'), directory.emailUrl || '信箱地址未确认，请取消后重试');
+    say(el('loginHost'), directory.emailUrl?.replace(/^https:\/\//, '') || '地址未确认，请取消后重试');
+    el('codeLogin').hidden = el('resendCode').hidden = !code;
+    el('linkLogin').hidden = code;
+    say(el('codeRecipient'), recipient ? '验证码已发送至 ' + recipient.replace(/^(.).*@/, '$1***@') : '请查收登录邮件。');
+    say(el('cancelLogin'), code ? '更换邮箱' : '取消登录');
     el('loginNamePane').hidden = Boolean(account);
-    say(el('finishLogin'), account ? '确认绑定' : '确认注册或登录');
+    say(el('finishLogin'), account ? '确认绑定' : '登录');
     return;
   }
   if (!el('profileForm').hidden) return drawProfile(view);
@@ -662,7 +768,9 @@ el('friends').onclick = el('getStarted').onclick = el('mailboxLogin').onclick = 
   closeSettings();
   contacts.showModal();
   showContactPage();
-  if (!el('profileForm').hidden) el(el('emailFields').hidden ? 'nickname' : 'serviceUrl').focus();
+  if (contactView() === 'email') beginEmail();
+  else if (!el('profileForm').hidden) el('nickname').focus();
+  else if (directory.emailPending) el(directory.emailMethod === 'code' ? 'emailCode' : 'loginLink').focus();
 };
 el('hideContacts').onclick = contacts.oncancel = closeContacts;
 el('sync').onclick = () => contactWrite('refresh', {}, '好友列表已刷新');
@@ -678,7 +786,7 @@ el('doRemove').onclick = () => {
 };
 el('retryLogin').onclick = el('bindEmail').onclick = el('accountDevices').onclick = () => {
   showContactPage(emailAccount() ? 'devices' : 'email');
-  if (!emailAccount()) el('email').focus();
+  if (!emailAccount()) beginEmail();
 };
 el('keepDevice').onclick = () => showContactPage('devices');
 el('doRevoke').onclick = () => {
@@ -689,13 +797,42 @@ el('chooseInvite').onclick = () => {
   showContactPage('invite');
   el('ticket').focus();
 };
+function beginEmail() {
+  if (emailService()) {
+    el('email').focus();
+    if (!legacyEmail) loadCaptcha();
+  } else {
+    el(viaTicket ? 'ticket' : 'serviceUrl').focus();
+  }
+}
+el('captchaButton').onclick = el('refreshCaptcha').onclick = async () => {
+  await loadCaptcha();
+  if (captchaId) el('captchaAnswer').focus();
+};
+el('switchMethod').onclick = () => {
+  clearCaptcha();
+  legacyEmail = !legacyEmail;
+  el('otherMethods').open = false;
+  updateContacts();
+  contactNotice();
+  beginEmail();
+};
+el('changeService').onclick = () => {
+  clearCaptcha();
+  clearTicket();
+  selectedService = el('email').value = '';
+  viaTicket = Boolean(mailboxUrl);
+  updateContacts();
+  contactNotice();
+  beginEmail();
+};
 el('useTicket').onclick = () => {
   viaTicket = !viaTicket;
   clearTicket();
   el('serviceUrl').value = '';
   updateContacts();
   contactNotice();
-  el(viaTicket ? 'ticket' : 'serviceUrl').focus();
+  beginEmail();
 };
 el('ticket').oninput = e => {
   const value = e.target.value.trim();
@@ -715,16 +852,34 @@ el('profileForm').onsubmit = e => {
   if (el('saveProfile').disabled || el('profileForm').hidden) return;
   const view = contactView();
   if (view === 'email') {
-    if (viaTicket && !contactTicket) return contactNotice('', '请先粘贴管理员邀请。');
-    const url = viaTicket ? 'https://' + inviteHost(contactTicket) :
-      mailboxUrl || el('serviceUrl').value.trim().replace(/\/$/, '');
-    if (url.length > 260 || !mailboxPattern.test(url)) return contactNotice('', '请填写完整的 https://…run.app 信箱地址。');
+    if (!emailService()) {
+      if (viaTicket && !contactTicket) return contactNotice('', '请先粘贴管理员邀请。');
+      const url = viaTicket ? 'https://' + inviteHost(contactTicket) : el('serviceUrl').value.trim().replace(/\/$/, '');
+      if (url.length > 260 || !mailboxPattern.test(url)) return contactNotice('', '请填写完整的 https://…run.app 服务地址。');
+      selectedService = url;
+      el('otherMethods').open = false;
+      updateContacts();
+      contactNotice();
+      beginEmail();
+      return;
+    }
     const email = el('email').value.trim();
-    if (!email) return contactNotice('', '请填写接收登录邮件的邮箱。');
-    const body = { url, email };
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return contactNotice('', '请填写完整的邮箱地址。');
+    const body = { url: emailService(), email };
     if (viaTicket) body.invite = contactTicket;
-    clearTicket();
-    contactWrite('email_start', body, '请查收登录邮件', () => showContactPage());
+    if (!legacyEmail) {
+      const answer = el('captchaAnswer').value;
+      if (!captchaId || !/^\d{4}$/.test(answer)) return contactNotice('', '请输入图中的 4 位数字。');
+      Object.assign(body, { captcha: captchaId, answer });
+      clearCaptcha();
+      say(el('captchaPrompt'), '重新获取图片');
+    }
+    contactWrite('email_start', body, '', () => {
+      showContactPage();
+      usedTicket = Boolean(body.invite);
+      recipient = email;
+      queueMicrotask(() => el(directory.emailMethod === 'code' ? 'emailCode' : 'loginLink').focus());
+    });
     return;
   }
   const name = el('nickname').value.trim();
@@ -753,13 +908,43 @@ el('loginLink').oninput = e => {
   contactNotice();
 };
 el('replaceLink').onclick = () => { clearLink(); el('loginLink').focus(); };
-el('cancelLogin').onclick = () => {
-  clearRegistration();
-  contactWrite('cancel_login', {}, '登录已取消', () => showContactPage());
+el('emailCode').onpaste = e => {
+  const code = e.clipboardData?.getData('text').replace(/[\s-]/g, '');
+  if (/^\d{6}$/.test(code)) {
+    e.preventDefault();
+    el('emailCode').value = code;
+  }
+};
+el('resendCode').onclick = el('cancelLogin').onclick = e => {
+  const resend = e.currentTarget === el('resendCode');
+  if (resend && Date.now() < resendAt) return;
+  const code = directory.emailMethod === 'code';
+  const url = directory.emailUrl;
+  const email = resend ? recipient : '';
+  const invite = usedTicket;
+  el('emailCode').value = '';
+  clearLink();
+  contactWrite('cancel_login', {}, invite && code ? '请使用新邀请重新验证。' : '', () => {
+    showContactPage(code ? 'email' : '');
+    if (!code || directory.emailPending) return;
+    viaTicket = invite;
+    selectedService = invite ? '' : url;
+    el('email').value = email;
+    if (!mailboxUrl && !invite) el('serviceUrl').value = url;
+    queueMicrotask(beginEmail);
+  });
 };
 el('loginForm').onsubmit = e => {
   e.preventDefault();
   if (el('finishLogin').disabled || el('loginForm').hidden || !directory.emailPending) return;
+  if (directory.emailMethod === 'code') {
+    const code = el('emailCode').value;
+    if (!/^\d{6}$/.test(code)) return contactNotice('', '请输入邮件中的 6 位数字。');
+    el('emailCode').value = '';
+    contactWrite('email_login', { session: directory.emailSession, code },
+      directory.me ? '已绑定邮箱' : '已登录', () => showContactPage());
+    return;
+  }
   const name = directory.me ? '' : el('loginName').value.trim();
   if (Array.from(name).length > 20) return contactNotice('', '昵称最多 20 个字，已有账号请留空。');
   if (!loginLink) return contactNotice('', '请先粘贴邮件中的登录链接。');

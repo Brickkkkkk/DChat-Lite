@@ -1,4 +1,4 @@
-"""Deploy the optional DeepChat mailbox and configure a separate Firebase login project."""
+"""Deploy the optional DeepChat mailbox and configure private email login."""
 import argparse
 import getpass
 import hmac
@@ -20,13 +20,14 @@ from invite import check_url, mint
 SERVICE = "dchat-lite"
 DATABASE = "dchat-lite"
 KEY = "dchat-lite-invites"
+SENDER = "dchat-lite-code-sender"
 RUNTIME = "dchat-lite-runtime"
 BUILDER = "dchat-lite-builder"
 OWNER = "dchatmanaged"
 SOURCE = Path(__file__).resolve().parent.parent / "cloud"
 PROJECT_ID = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
 EMAIL_SETTINGS = ("DCHAT_ACCESS_MODE", "DCHAT_FIREBASE_PROJECT", "DCHAT_FIREBASE_API_KEY",
-                  "DCHAT_PRIVATE_IDS")
+                  "DCHAT_PRIVATE_IDS", "DCHAT_EMAIL_METHOD")
 
 
 def require(condition, message):
@@ -57,6 +58,25 @@ def email_settings(service):
             require("valueFrom" not in item, "Unsupported email setting reference. No changes made.")
             settings[item["name"]] = item.get("value") or ""
     return settings
+
+
+def sender_version(service):
+    entries = service["spec"]["template"]["spec"]["containers"][0]["env"]
+    reference = next((item.get("valueFrom", {}).get("secretKeyRef", {}) for item in entries
+                      if item["name"] == "DCHAT_CODE_SENDER"), {})
+    version = str(reference.get("key", ""))
+    require(reference.get("name") == SENDER and version.isdecimal(),
+            "Missing or unrecognized code sender reference. Check Secret Manager.")
+    return version
+
+
+def hidden_value(prompt):
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return getpass.getpass(prompt).strip()
+    except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
+        raise SystemExit("Use an interactive Cloud Shell terminal. No changes made.")
 
 
 def check_ready(service, private=False):
@@ -180,34 +200,90 @@ class Cloud:
         require(re.fullmatch("[a-zA-Z0-9_-]{30,64}", api), "Missing or invalid Firebase Browser key.")
         return api
 
+    def private_ids(self, service, empty):
+        if empty:
+            return ""
+        key = bytes.fromhex(self.signing_key(service))
+        ids = [address_id(key, hidden_value(f"Private email {i} (hidden): ")) for i in (1, 2)]
+        require(ids[0] != ids[1], "Enter two distinct email addresses. No changes made.")
+        return ":".join(ids)
+
+    def configure_code(self, empty=False, open_signup=False):
+        require(not (empty and open_signup), "--empty and --open cannot be combined.")
+        service = self.service()
+        check_ready(service, private=True)
+        current = email_settings(service)
+        require(not empty or not current.get("DCHAT_PRIVATE_IDS"),
+                "Refusing to clear an existing private access list with --empty.")
+        url = check_url(service["status"]["url"])
+        with urllib.request.urlopen(url + "/health", timeout=20) as response:
+            require(response.headers.get("X-DeepChat-Email-Code") == "1",
+                    "Deploy the mailbox with code support before configuring login.")
+        check_secret_reference(service, self.secret_version())
+        ids = self.private_ids(service, empty or open_signup)
+        # Reuse a pinned sender when changing the access list. No secret is printed.
+        if current.get("DCHAT_EMAIL_METHOD") == "code":
+            version = sender_version(service)
+        else:
+            existing = named(self.get("secrets", "list"), SENDER)
+            require(not existing or existing.get("labels", {}).get(OWNER) == "true",
+                    "The sender secret belongs to another application.")
+            deployment = hidden_value("Apps Script deployment ID (hidden): ")
+            key = hidden_value("DEEPCHAT_KEY from script properties (hidden): ")
+            require(re.fullmatch("[A-Za-z0-9_-]{30,256}", deployment)
+                    and re.fullmatch("[a-f0-9]{64}", key) and int(key, 16),
+                    "Invalid sender settings. No changes made.")
+            if not existing:
+                self.run("secrets", "create", SENDER, "--replication-policy=automatic",
+                         "--labels=" + OWNER + "=true")
+            data = json.dumps({"type": "google", "deployment": deployment, "key": key})
+            name = self.run("secrets", "versions", "add", SENDER, "--data-file=-",
+                            "--format=value(name)", data=data)
+            version = name.split("/")[-1]
+            require(version.isdecimal(), "Could not pin the sender secret version.")
+            self.run("secrets", "add-iam-policy-binding", SENDER,
+                     "--member=serviceAccount:" + self.runtime, "--condition=None",
+                     "--role=roles/secretmanager.secretAccessor", "--format=none")
+        latest = self.service()
+        check_ready(latest, private=True)
+        require(service["status"]["latestReadyRevisionName"] == latest["status"]["latestReadyRevisionName"]
+                and current == email_settings(latest), "Cloud Run configuration changed. Retry this operation.")
+        settings = {"DCHAT_PRIVATE_IDS": ids, "DCHAT_ACCESS_MODE": "open" if open_signup else "private",
+                    "DCHAT_EMAIL_METHOD": "code"}
+        with tempfile.NamedTemporaryFile(mode="w", prefix="dchat-private-", suffix=".json") as flags:
+            json.dump({"--update-env-vars": settings}, flags)
+            flags.flush()
+            self.run("run", "services", "update", SERVICE, self.location, "--flags-file=" + flags.name,
+                     f"--update-secrets=DCHAT_CODE_SENDER={SENDER}:{version}", "--format=none")
+        updated = self.service()
+        check_ready(updated, private=True)
+        actual = email_settings(updated)
+        actual.setdefault("DCHAT_PRIVATE_IDS", "")
+        require(actual == {**current, **settings} and sender_version(updated) == version,
+                "Code configuration did not apply. Check Cloud Run.")
+        print("Open email registration configured. No test email was sent." if open_signup
+              else "Private login disabled (empty access list)." if empty
+              else "Email codes configured for two addresses. No test email was sent.")
+
     def configure_email(self, empty=False):
         service = self.service()
         check_ready(service)
         current = email_settings(service)
         require(not empty or not current.get("DCHAT_PRIVATE_IDS"),
                 "Refusing to clear an existing private access list with --empty.")
+        require("DCHAT_EMAIL_METHOD" not in current,
+                "Use configure-code for code login. No automatic method change.")
         project = os.environ.get("DCHAT_FIREBASE_PROJECT", current.get("DCHAT_FIREBASE_PROJECT", ""))
         require(PROJECT_ID.fullmatch(project) and project != self.project,
                 "Set DCHAT_FIREBASE_PROJECT to a separate Firebase Spark project ID.")
         api = Cloud(project, self.region).browser_key()
-        ids = []
-        if not empty:
-            key = bytes.fromhex(self.signing_key(service))
-            try:
-                with warnings.catch_warnings():
-                    # Never fall back to an echoed prompt if no secure terminal is available.
-                    warnings.simplefilter("error", getpass.GetPassWarning)
-                    for i in (1, 2):
-                        ids.append(address_id(key, getpass.getpass(f"Private email {i} (hidden): ")))
-            except (getpass.GetPassWarning, EOFError, KeyboardInterrupt):
-                raise SystemExit("Use an interactive Cloud Shell terminal. No changes made.")
-            require(ids[0] != ids[1], "Enter two distinct email addresses. No changes made.")
+        ids = self.private_ids(service, empty)
         latest = self.service()
         check_ready(latest)
         require(service["status"]["latestReadyRevisionName"] == latest["status"]["latestReadyRevisionName"]
                 and current == email_settings(latest), "Cloud Run configuration changed. Retry this operation.")
         settings = {"DCHAT_FIREBASE_PROJECT": project, "DCHAT_FIREBASE_API_KEY": api,
-                    "DCHAT_PRIVATE_IDS": ":".join(ids), "DCHAT_ACCESS_MODE": "private"}
+                    "DCHAT_PRIVATE_IDS": ids, "DCHAT_ACCESS_MODE": "private"}
         # NamedTemporaryFile creates a 0600 file, unlinked even if gcloud fails.
         with tempfile.NamedTemporaryFile(mode="w", prefix="dchat-private-", suffix=".json") as flags:
             json.dump({"--update-env-vars": settings}, flags)
@@ -277,7 +353,10 @@ class Cloud:
         existing = self.provision()
         expected = email_settings(existing) if existing else {}
         version = self.secret_version()
-        if expected.get("DCHAT_FIREBASE_PROJECT") or expected.get("DCHAT_PRIVATE_IDS"):
+        sender = sender_version(existing) if expected.get("DCHAT_EMAIL_METHOD") == "code" else None
+        if expected.get("DCHAT_ACCESS_MODE") == "open":
+            expected.setdefault("DCHAT_PRIVATE_IDS", "")
+        if sender or expected.get("DCHAT_FIREBASE_PROJECT") or expected.get("DCHAT_PRIVATE_IDS"):
             check_secret_reference(existing, version)
         updates = f"GOOGLE_CLOUD_PROJECT={self.project},DCHAT_DATABASE={DATABASE}"
         if private == "1":
@@ -285,10 +364,13 @@ class Cloud:
             expected["DCHAT_ACCESS_MODE"] = "private"
         with tempfile.TemporaryDirectory(prefix="dchat-source-") as directory:
             for name in ("Dockerfile", "package.json", "package-lock.json", "server.js",
-                         "mailbox.js", "protocol.js", "http.js", "firestore.js", "email.js", "accounts.js"):
+                         "mailbox.js", "protocol.js", "http.js", "firestore.js", "email.js", "accounts.js",
+                         "captcha.js", "codes.js", "mailer.js"):
                 path = SOURCE / name
                 require(path.is_file() and not path.is_symlink(), "Invalid source file: " + name)
-                shutil.copyfile(path, Path(directory) / name)
+                output = Path(directory) / name
+                shutil.copyfile(path, output)
+                output.chmod(0o644)
             self.run("run", "deploy", SERVICE, self.location, "--source=" + directory,
                      f"--build-service-account=projects/{self.project}/serviceAccounts/{self.builder}",
                      "--service-account=" + self.runtime, "--update-labels=" + OWNER + "=true",
@@ -296,11 +378,16 @@ class Cloud:
                      "--min=0", "--max=1", "--cpu-throttling", "--no-cpu-boost",
                      "--cpu=1", "--memory=512Mi", "--concurrency=16", "--timeout=20s",
                      "--update-env-vars=" + updates,
-                     f"--set-secrets=DCHAT_INVITE_KEY={KEY}:{version}")
+                     f"--update-secrets=DCHAT_INVITE_KEY={KEY}:{version}")
         service = self.service()
         url = check_url(service["status"]["url"])
-        check_ready(service, private=expected.get("DCHAT_ACCESS_MODE") == "private")
-        require(email_settings(service) == expected, "Unexpected email configuration. Check Cloud Run.")
+        check_ready(service, private=expected.get("DCHAT_ACCESS_MODE") in ("private", "open"))
+        if sender:
+            require(sender_version(service) == sender, "Sender changed during deployment.")
+        actual = email_settings(service)
+        if "DCHAT_PRIVATE_IDS" in expected:
+            actual.setdefault("DCHAT_PRIVATE_IDS", "")
+        require(actual == expected, "Unexpected email configuration. Check Cloud Run.")
         for attempt in range(4):
             try:
                 with urllib.request.urlopen(url + "/health", timeout=20) as response:
@@ -315,20 +402,27 @@ class Cloud:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("deploy", "invite", "pause", "budget", "configure-email"))
+    parser.add_argument("action", choices=("deploy", "invite", "pause", "budget", "configure-email", "configure-code"))
     parser.add_argument("project")
     parser.add_argument("region", nargs="?", default="asia-northeast1")
     parser.add_argument("--empty", action="store_true", help="Initialize private login with an empty access list")
+    parser.add_argument("--open", action="store_true", help="Allow verified email registration without invites or a list")
     args = parser.parse_args()
+    require(not args.open or (args.action == "configure-code" and not args.empty),
+            "--open requires configure-code and cannot be combined with --empty.")
     require(PROJECT_ID.fullmatch(args.project), "Invalid project ID.")
     require(re.fullmatch(r"[a-z]+-[a-z]+[0-9]+", args.region), "Invalid region.")
-    require(not args.empty or args.action == "configure-email", "--empty is only valid for configure-email.")
+    require(not args.empty or args.action in ("configure-email", "configure-code"), "--empty requires an email configuration action.")
     cloud = Cloud(args.project, args.region)
     try:
-        if args.action == "configure-email":
+        if args.action == "configure-code":
+            cloud.configure_code(args.empty, args.open)
+        elif args.action == "configure-email":
             cloud.configure_email(args.empty)
         else:
             getattr(cloud, args.action)()
+    except (urllib.error.URLError, TimeoutError):
+        raise SystemExit("Service unreachable. Verify that the mailbox is running.")
     except FileNotFoundError:
         raise SystemExit("Install Google Cloud CLI or use Cloud Shell.")
     except subprocess.CalledProcessError as error:

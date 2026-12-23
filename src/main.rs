@@ -173,6 +173,15 @@ fn routes(st: App) -> Router {
         )
         .route("/api/send", post(send))
         .route(
+            "/api/contacts/email_captcha",
+            post(|State(s): State<App>, Json(data): Json<Value>| async move {
+                match s.chat.email_captcha(data).await {
+                    Ok(captcha) => Json(captcha).into_response(),
+                    Err(e) => result(Err(e)),
+                }
+            }),
+        )
+        .route(
             "/api/contacts/{action}",
             post(
                 |State(s): State<App>,

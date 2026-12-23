@@ -15,13 +15,13 @@ impl Drop for TestServer {
     }
 }
 
-fn fixture(email: bool, migration: bool) -> Result<(TestServer, String, String)> {
+fn fixture(email: &str, migration: bool) -> Result<(TestServer, String, String)> {
     let key = hex::encode(SecretKey::generate().to_bytes());
     let mut server = TestServer(
         Command::new("node")
             .arg("cloud/tests/local-server.js")
             .env("DCHAT_INVITE_KEY", &key)
-            .env("DEEPCHAT_TEST_EMAIL", if email { "1" } else { "0" })
+            .env("DEEPCHAT_TEST_EMAIL", email)
             .env("DEEPCHAT_TEST_MIGRATION", if migration { "1" } else { "0" })
             .stdout(Stdio::piped())
             .spawn()?,
@@ -48,7 +48,7 @@ fn issue_invite(key: &str, url: &str) -> Result<String> {
 #[tokio::test]
 #[ignore = "requires Node 22+, Python 3 and loopback"]
 async fn offline_pair() -> Result<()> {
-    let (_server, url, key) = fixture(false, false)?;
+    let (_server, url, key) = fixture("0", false)?;
     let mint = || issue_invite(&key, &url);
     let a = tests::fresh();
     let b = tests::fresh();
@@ -198,12 +198,154 @@ async fn offline_pair() -> Result<()> {
 
 const LINK: &str = "https://sample.firebaseapp.com/__/auth/action?mode=signIn&oobCode=example-1234";
 
+// Exercise the real panel middleware on a temporary port, without touching
+// any installed instance, starting P2P discovery, or loading a user profile.
+async fn panel_captcha(chat: &Shared, url: &str) -> Result<Value> {
+    let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let endpoint = format!("http://{}/api/contacts/email_captcha", socket.local_addr()?);
+    let app = crate::routes(crate::App {
+        chat: chat.clone(),
+        quit: Arc::new(Notify::new()),
+        last: Arc::new(Mutex::new(std::time::Instant::now())),
+        stop_key: Uuid::new_v4().to_string(),
+    });
+    let server = tokio::spawn(axum::serve(socket, app).into_future());
+    let client = reqwest::Client::builder().no_proxy().build()?;
+    let request = |origin: &str| {
+        client
+            .post(&endpoint)
+            .header("Host", crate::HOST)
+            .header("Origin", origin)
+            .header("X-DChat", "1")
+            .json(&json!({"url":url}))
+    };
+    assert_eq!(request("https://example.test").send().await?.status(), 403);
+    let response = request(crate::ORIGIN).send().await?.error_for_status()?;
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    let image = response.json().await?;
+    server.abort();
+    Ok(image)
+}
+
+#[tokio::test]
+#[ignore = "requires Node 22+ and loopback"]
+async fn email_code_uses_the_signed_mailbox_and_retries_only_the_current_session() -> Result<()> {
+    let (_server, url, _) = fixture("code", false)?;
+    let chat = tests::fresh();
+    let email = "a@example.test";
+    let first = chat.email_captcha(json!({"url":url})).await?;
+    let mut body = json!({"url":url,"email":email,"captcha":first["captcha"],"answer":"3210"});
+    let error = chat
+        .contacts("email_start", body.clone())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("图形验证码有误"));
+    body["answer"] = json!("0123");
+    let error = chat.contacts("email_start", body).await.unwrap_err();
+    assert!(error.to_string().contains("图形验证码已过期"));
+    let image = panel_captcha(&chat, &url).await?;
+    assert_eq!(image.as_object().unwrap().len(), 2);
+    assert!(image["image"].as_str().unwrap().starts_with("iVBOR"));
+    let id = image["captcha"].as_str().unwrap();
+    assert!(!chat.view().to_string().contains(id));
+    for answer in [json!("123"), json!("012x"), json!(1234), Value::Null] {
+        let body = json!({"url":url,"email":email,"captcha":id,"answer":answer});
+        assert!(chat.contacts("email_start", body).await.is_err());
+        assert_eq!(chat.view()["directory"]["emailPending"], false);
+    }
+    let body = json!({"url":url,"email":email,"captcha":id,"answer":"0123"});
+    chat.contacts("email_start", body).await?;
+    let state = chat.view();
+    let session = &state["directory"]["emailSession"];
+    assert_eq!(state["directory"]["emailMethod"], "code");
+    let remaining = state["directory"]["emailResendInMs"].as_u64().unwrap();
+    assert!((1..=60_000).contains(&remaining));
+    assert_eq!(state["directory"]["emailUrl"], url);
+    assert!(chat.email_captcha(json!({"url":url})).await.is_err());
+    for body in [
+        json!({"session":session,"link":LINK}),
+        json!({"session":session,"code":12345}),
+        json!({"session":session,"code":"012345 "}),
+        json!({"session":session,"code":"012345","link":LINK}),
+        json!({"session":session,"code":"012345","email":"b@example.test"}),
+        json!({"session":session,"code":"012345","url":"https://other.run.app"}),
+        json!({"session":Uuid::new_v4(),"code":"012345"}),
+    ] {
+        assert!(chat.contacts("email_login", body).await.is_err());
+    }
+    let wrong = json!({"session":session,"code":"654321"});
+    let err = chat.contacts("email_login", wrong).await.unwrap_err();
+    assert!(err.to_string().contains("验证码有误"));
+    assert_eq!(&chat.view()["directory"]["emailSession"], session);
+    assert!(
+        chat.view()["directory"]["emailResendInMs"]
+            .as_u64()
+            .unwrap()
+            <= remaining
+    );
+    let during = chat.view().to_string();
+    let correct = json!({"session":session,"code":"012345"});
+    chat.contacts("email_login", correct.clone()).await?;
+    let after = chat.view();
+    assert!(after["directory"]["emailMethod"].is_null());
+    assert!(after["directory"]["emailResendInMs"].is_null());
+    assert!(after["directory"]["emailSession"].is_null());
+    assert_eq!(after["cloud"]["url"], url);
+    assert_eq!(fs::read_to_string(chat.dir.join("mailbox"))?, url);
+    assert!(chat.contacts("email_login", correct).await.is_err());
+    for private in [
+        email,
+        id,
+        image["image"].as_str().unwrap(),
+        "\"0123\"",
+        "\"012345\"",
+        "\"654321\"",
+    ] {
+        assert!(!during.contains(private));
+        assert!(!after.to_string().contains(private));
+    }
+    fs::remove_dir_all(&chat.dir)?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Node 22+ and loopback"]
+async fn email_code_lock_releases_session_without_falling_back_to_links() -> Result<()> {
+    let (_server, url, _) = fixture("code", false)?;
+    let chat = tests::fresh();
+    let email = "b@example.test";
+    let link = json!({"url":url,"email":email});
+    let error = chat.contacts("email_start", link).await.unwrap_err();
+    assert!(error.to_string().contains("请使用邮箱验证码"));
+    assert!(chat.view()["directory"]["emailMethod"].is_null());
+    let image = chat.email_captcha(json!({"url":url})).await?;
+    let body = json!({"url":url,"email":email,"captcha":image["captcha"],"answer":"0123"});
+    chat.contacts("email_start", body).await?;
+    let session = chat.view()["directory"]["emailSession"].clone();
+    let wrong = json!({"session":session,"code":"999999"});
+    for _ in 0..4 {
+        assert!(chat.contacts("email_login", wrong.clone()).await.is_err());
+        assert_eq!(chat.view()["directory"]["emailSession"], session);
+    }
+    let error = chat.contacts("email_login", wrong).await.unwrap_err();
+    assert!(error.to_string().contains("错误次数过多"));
+    let state = chat.view();
+    assert!(state["directory"]["emailSession"].is_null());
+    assert!(state["directory"]["emailMethod"].is_null());
+    assert!(state["cloud"]["url"].is_null());
+    assert!(!chat.dir.join("mailbox").exists());
+    fs::remove_dir_all(&chat.dir)?;
+    Ok(())
+}
+
 async fn start(chat: &Chat, url: &str, email: &str) -> Result<String> {
     chat.contacts("email_start", json!({"url":url,"email":email}))
         .await?;
     let state = chat.view();
     let directory = &state["directory"];
     assert_eq!(directory["emailPending"], true);
+    assert_eq!(directory["emailMethod"], "link");
+    assert_eq!(directory.get("emailResendInMs"), Some(&Value::Null));
     assert_eq!(directory["emailUrl"], url);
     for private in [LINK, email, &"a".repeat(32)] {
         assert!(!state.to_string().contains(private));
@@ -220,6 +362,7 @@ async fn login(chat: &Chat, url: &str, email: &str, name: &str) -> Result<()> {
     .await?;
     let state = chat.view();
     assert_eq!(state["directory"]["emailPending"], false);
+    assert!(state["directory"]["emailMethod"].is_null());
     assert!(state["directory"]["emailSession"].is_null());
     assert_eq!(state["cloud"]["url"], url);
     assert_eq!(fs::read_to_string(chat.dir.join("mailbox"))?, url);
@@ -239,10 +382,15 @@ async fn login(chat: &Chat, url: &str, email: &str, name: &str) -> Result<()> {
 #[tokio::test]
 #[ignore = "requires Node 22+ and loopback"]
 async fn email_challenge_is_local_single_session_and_bound_to_the_start_origin() -> Result<()> {
-    let (_server, url, _) = fixture(true, false)?;
+    let (_server, url, _) = fixture("1", false)?;
     let a = tests::fresh();
     let dir = a.dir.clone();
     let email = "a@example.test";
+    // This old fixture accepts the extra fields but returns a link challenge.
+    let numeric = json!({"email":email,"url":url,"captcha":"a".repeat(32),"answer":"0123"});
+    let error = a.contacts("email_start", numeric).await.unwrap_err();
+    assert!(error.to_string().contains("登录方式不符"));
+    assert!(!a.view()["directory"]["emailPending"].as_bool().unwrap());
     let session = start(&a, &url, email).await?;
     assert_eq!(fs::read_dir(&dir)?.count(), 1);
     assert!(a
@@ -255,6 +403,8 @@ async fn email_challenge_is_local_single_session_and_bound_to_the_start_origin()
     for payload in [
         json!({"link":LINK, "session":session, "url":"https://other.run.app"}),
         json!({"link":LINK, "session":session, "email":"b@example.test"}),
+        json!({"code":"001234", "session":session}),
+        json!({"code":"001234", "link":LINK, "session":session}),
         json!({"link":LINK, "session":session, "challenge":"b".repeat(32)}),
         json!({"link":LINK, "session":Uuid::new_v4()}),
         json!({"link":LINK}),
@@ -296,7 +446,7 @@ async fn email_challenge_is_local_single_session_and_bound_to_the_start_origin()
 #[tokio::test]
 #[ignore = "requires Node 22+ and loopback"]
 async fn email_devices_route_separately_revoke_and_preserve_dormant_friendships() -> Result<()> {
-    let (_server, url, _) = fixture(true, false)?;
+    let (_server, url, _) = fixture("1", false)?;
     let a = tests::fresh();
     let phone = tests::fresh();
     let b = tests::fresh();
@@ -374,7 +524,7 @@ async fn email_devices_route_separately_revoke_and_preserve_dormant_friendships(
 #[tokio::test]
 #[ignore = "requires Node 22+, Python 3 and loopback"]
 async fn email_migration_retains_legacy_profile_and_relationship() -> Result<()> {
-    let (_server, url, key) = fixture(true, true)?;
+    let (_server, url, key) = fixture("1", true)?;
     let a = tests::fresh();
     let b = tests::fresh();
     for (chat, name) in [(&a, "A"), (&b, "B")] {

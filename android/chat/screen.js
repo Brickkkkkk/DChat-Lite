@@ -1,4 +1,4 @@
-import { mobileSession } from './session.js'
+import { mailboxAddress, mobileSession, parseInvite } from './session.js'
 
 // Private chats have their own session and DOM. Nothing in this screen needs
 // the computer pairing keys, agent messages or their navigation state.
@@ -13,7 +13,7 @@ const friend = id => directory?.friends.find(person => person.id === id)
 const connected = view => friend(view.id)?.devices.includes(view.peer)
 const fingerprint = value => value.slice(0, 6) + '…' + value.slice(-6)
 let api, directory, ui, busy = false, polling = false, timer
-let generation = 0
+let generation = 0, address = ''
 
 function node(tag, className, text) {
   const item = document.createElement(tag)
@@ -78,6 +78,7 @@ function controls() {
   }
   if (ui.refresh && polling) ui.refresh.disabled = true
   if (ui.send) ui.send.disabled = busy || !connected(here()) || !ui.draft.value.trim()
+  ui.tick?.()
 }
 function setDirectory(data) {
   directory = data
@@ -97,6 +98,7 @@ function reset(message = '', error = false) {
   if (!here()) return
   const depth = stack.length - 1
   stack.length = 1
+  stack[0] = { page: 'home' }
   paint()
   notice(message, error)
   if (depth) history.go(-depth)
@@ -105,6 +107,8 @@ function expired(error) {
   return ['not_enrolled', 'account_denied', 'email_required'].includes(error.code)
 }
 async function handleError(error, view) {
+  if (view.page === 'verify' && !view.link && ['code_locked', 'email_expired'].includes(error.code))
+    view.blocked = true
   if (expired(error) && !api?.url) {
     forget()
     reset(error.message, true)
@@ -155,6 +159,7 @@ function refresh() {
   perform(async view => {
     api ??= await mobileSession()
     if (view !== here()) return
+    if (api.url) address = api.url
     if (api.url) setDirectory(await api.call('directory'))
     if (view === here()) paint()
   }, '正在打开好友…')
@@ -214,10 +219,11 @@ function paint() {
   heading.append(title)
   header.append(ui.back, heading)
   panel.append(header, status, body)
-  if (view.page === 'verify') verification(view)
+  if (view.page === 'verify') view.link ? verifyLink(view) : verifyCode(view)
   else if (!api || (api.url && !directory)) {
-    body.append(hint('正在连接私有信箱。若连接失败，请检查网络后重试。'), button('重试', refresh))
-  } else if (!api.url) signIn()
+    body.append(hint('正在连接好友服务。若连接失败，请检查网络后重试。'), button('重试', refresh))
+  } else if (!api.url && !address) serviceSetup(view)
+  else if (!api.url) signIn(view)
   else if (view.page === 'devices') devices()
   else if (view.page === 'confirm') confirmation(view)
   else if (view.page === 'choose') choose(view)
@@ -253,25 +259,29 @@ function secret(box, title, placeholder, inspect) {
   box.append(preview)
   return () => value
 }
-function signIn() {
-  ui.title.textContent = '邮箱注册或登录'
+function serviceSetup(view) {
+  ui.title.textContent = '连接好友服务'
   const box = form(() => {
-    const url = address.value.trim().replace(/\/$/, '')
-    const email = mail.value.trim()
-    const invite = ticket()
-    if (!url || !email) return notice('请填写私有信箱地址和邮箱。', true)
-    if (usingInvite && !invite) return notice('请先粘贴管理员邀请。', true)
-    ui.clearSecret()
-    perform(async view => {
-      await api.start(url, email, invite)
-      if (view === here()) push('verify', { url })
-      else api.cancel()
-    }, '正在申请登录邮件…')
+    let target
+    try { target = mailboxAddress(service.value) }
+    catch (error) { return notice(error.message, true) }
+    if (usingInvite) {
+      if (!ticket()) return notice('请先粘贴管理员邀请。', true)
+      if (parseInvite(ticket()).url !== target) return notice('服务地址与邀请不一致。', true)
+      view.invite = ticket()
+    }
+    if (view.previous !== target) {
+      delete view.email
+      delete view.retryAt
+    }
+    address = target
+    view.invited = usingInvite
+    view.loadCaptcha = true
+    paint()
   })
-  const address = field(box, '私有信箱地址', 'https://….run.app', 'url')
-  address.maxLength = 261
-  const mail = field(box, '邮箱', '接收一次性登录链接', 'email')
-  mail.maxLength = 254
+  const service = field(box, '服务地址', 'https://….run.app', 'url')
+  service.value = view.previous || ''
+  service.maxLength = 261
   const extra = node('div')
   let usingInvite = false
   const toggle = button('使用管理员邀请', () => {
@@ -282,21 +292,184 @@ function signIn() {
   })
   const ticket = secret(extra, '一次性邀请', '粘贴管理员发来的邀请', raw => {
     try {
-      const encoded = /^dchat-invite-v1\.([A-Za-z0-9_-]{1,1024})$/.exec(raw)?.[1]
-      const data = JSON.parse(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')))
-      if (!/^https:\/\/[a-z0-9.-]+\.run\.app$/.test(data.url)) return
-      address.value = data.url
-      return '已填入信箱地址'
+      service.value = parseInvite(raw).url
+      return '已填入服务地址'
     } catch { return }
   })
   extra.hidden = true
-  box.append(toggle, extra, hint('仅使用信任的信箱。私人信箱需管理员先添加你的邮箱，邀请制信箱每次登录需新邀请。'),
-    submitButton('发送登录邮件'))
-  ui.body.append(node('h3', '', '用手机和好友聊天'),
-    hint('手机和电脑共用昵称与好友，聊天记录互不同步。本机首次登录后会绑定该邮箱，请确认使用自己的账号。'), box,
-    hint('申请双方和好友可见昵称，信箱管理员可见设备码和好友关系。好友码无法公开搜索。'))
+  box.append(toggle, extra, submitButton('继续'))
+  ui.body.append(node('h3', '', '先连接好友所在的服务'),
+    hint('向管理员索取好友服务地址，确认可信后继续。下一步只获取图形码。'), box,
+    hint('手机和电脑共用昵称与好友，聊天记录独立。服务管理员可见设备码和好友关系。'))
 }
-function verification(view) {
+
+function digits(box, title, length) {
+  const input = field(box, title, length + ' 位数字')
+  Object.assign(input, { inputMode: 'numeric', maxLength: length, pattern: '[0-9]{' + length + '}', required: true })
+  input.oninput = () => { input.value = input.value.replace(/[^0-9]/g, '').slice(0, length) }
+  return input
+}
+
+function countdown(until, update) {
+  ui.tick = () => {
+    clearTimeout(timer)
+    const left = Math.max(0, Math.ceil((until - Date.now()) / 1000))
+    update(left)
+    if (left && !document.hidden) timer = setTimeout(ui.tick, 1000)
+  }
+}
+
+function signIn(view) {
+  let invite = view.invite || ''
+  delete view.invite
+  let link = false, ready = false
+  ui.title.textContent = '邮箱登录'
+  const box = form(() => {
+    const email = mail.value.trim()
+    if (!email) return notice('请填写邮箱。', true)
+    if (view.invited && !invite) return notice('请在「服务设置」重新粘贴管理员邀请。', true)
+    if (!link && !ready) return loadCaptcha()
+    if (!link && !/^[0-9]{4}$/.test(answer.value)) return notice('请输入图片中的 4 位数字。', true)
+    if (submit.disabled) return
+    const proof = answer.value
+    clearPuzzle('换一张')
+    perform(async current => {
+      if (link) await api.startLink(address, email, invite)
+      else await api.startCode(address, email, proof, invite)
+      if (current !== here()) return api.cancel()
+      view.email = email
+      if (!link) view.retryAt = Date.now() + 60000
+      const masked = email[0] + '***' + email.slice(email.lastIndexOf('@'))
+      push('verify', { link, masked, retryAt: view.retryAt })
+    }, link ? '正在发送登录链接…' : '正在核验并发送验证码…')
+  })
+  const mail = field(box, '邮箱', '请输入邮箱地址', 'email')
+  Object.assign(mail, { maxLength: 254, required: true, autocomplete: 'email', value: view.email || '' })
+  mail.oninput = () => ui.tick()
+  const puzzle = node('div', 'fc-puzzle')
+  const answer = digits(puzzle, '真人验证', 4)
+  const image = button('获取图形码', loadCaptcha, 'fc-image link')
+  image.setAttribute('aria-label', '获取或更换图形验证码')
+  const refreshImage = button('换一张', loadCaptcha)
+  const note = node('div', 'row')
+  note.append(hint('输入图中数字，2 分钟有效'), refreshImage)
+  puzzle.append(image)
+  const submit = submitButton('获取验证码')
+  const more = node('div', 'row')
+  const options = button('更多方式', () => {
+    switchMode.hidden = !switchMode.hidden
+    options.setAttribute('aria-expanded', String(!switchMode.hidden))
+  })
+  const switchMode = button('旧版邮件链接登录', () => {
+    api.cancel()
+    clearPuzzle()
+    link = !link
+    switchMode.textContent = link ? '改用邮箱验证码' : '旧版邮件链接登录'
+    ui.title.textContent = link ? '邮件链接登录' : '邮箱登录'
+    answer.required = !link
+    puzzle.hidden = note.hidden = link
+    notice()
+    controls()
+    if (!link) loadCaptcha()
+  }, 'link fc-wide')
+  switchMode.hidden = true
+  more.append(options, button('服务设置', () => {
+    api.cancel()
+    view.previous = address
+    address = ''
+    paint()
+  }))
+  box.append(puzzle, note, submit, more, switchMode)
+  ui.body.append(node('h3', '', '登录 DeepChat'),
+    hint('首次登录自动注册。登录后可在「我的设备」修改昵称。'), box,
+    hint(view.invited ? '邀请制服务每次登录需要一份新邀请。' :
+      '开放注册无需邀请或白名单。只有私人名单模式需要管理员将你的邮箱加入白名单。'))
+  ui.clearSecret = () => {
+    invite = answer.value = ''
+    if (view.invited && !busy && document.hidden) notice('邀请已清除，请到「服务设置」重新粘贴。', true)
+  }
+  countdown(view.retryAt || 0, left => {
+    const waiting = !link && left && mail.value.trim().toLowerCase() === view.email?.toLowerCase()
+    submit.disabled = busy || !!waiting || (!link && !ready)
+    submit.textContent = link ? '发送登录链接' : waiting ? left + ' 秒后可重发' : '获取验证码'
+  })
+  function clearPuzzle(caption = '获取图形码') {
+    ready = false
+    answer.value = ''
+    image.textContent = caption
+    refreshImage.hidden = true
+  }
+  function loadCaptcha() {
+    clearPuzzle()
+    perform(async current => {
+      const src = await api.captcha(address)
+      if (current !== here()) return
+      const img = node('img')
+      img.alt = '4 位图形验证码'
+      img.onerror = () => {
+        if (image.contains(img)) {
+          clearPuzzle()
+          controls()
+          notice('图片加载失败，请重新获取。', true)
+        }
+      }
+      img.src = src
+      image.replaceChildren(img)
+      refreshImage.hidden = false
+      ready = true
+      notice()
+    }, '正在获取图形码…')
+  }
+  clearPuzzle()
+  if (view.loadCaptcha) {
+    delete view.loadCaptcha
+    loadCaptcha()
+  }
+}
+
+function finishLogin(name, credential) {
+  perform(async current => {
+    const data = await api.login(name, credential)
+    if (current !== here()) return
+    generation++
+    rooms.clear()
+    setDirectory(data)
+    reset('已登录')
+  }, '正在验证…')
+}
+
+function verifyCode(view) {
+  ui.title.textContent = '验证邮箱'
+  const box = form(() => {
+    if (view.blocked) return
+    const value = code.value
+    if (!/^[0-9]{6}$/.test(value)) return notice('请输入 6 位邮箱验证码。', true)
+    ui.clearSecret()
+    finishLogin('', value)
+  })
+  const code = digits(box, '邮箱验证码', 6)
+  code.className = 'fc-otp'
+  code.autocomplete = 'one-time-code'
+  ui.clearSecret = () => { code.value = '' }
+  const resend = button('重新获取', () => {
+    stack[0].loadCaptcha = true
+    back()
+  })
+  const submit = submitButton('验证并登录')
+  const actions = node('div', 'row')
+  actions.append(button('修改邮箱', back), resend)
+  countdown(view.retryAt, left => {
+    submit.disabled = code.disabled = busy || !!view.blocked
+    resend.disabled = busy || !!left
+    resend.textContent = left ? left + ' 秒后可重发' : '重新获取'
+  })
+  box.append(submit, actions)
+  ui.body.append(node('h3', '', '请输入 6 位验证码'),
+    hint('已发送至 ' + view.masked + '，5 分钟内有效。'), box,
+    hint('未收到？请检查垃圾邮件。重新获取需再次完成真人验证。'))
+}
+
+function verifyLink() {
   ui.title.textContent = '验证邮箱'
   const box = form(() => {
     const name = nickname.value.trim()
@@ -304,14 +477,7 @@ function verification(view) {
     if (Array.from(name).length > 20) return notice('昵称最多 20 个字。', true)
     if (!link) return notice('请粘贴邮件中的一次性登录链接。', true)
     ui.clearSecret()
-    perform(async current => {
-      const data = await api.login(name, link)
-      if (current !== here()) return
-      generation++
-      rooms.clear()
-      setDirectory(data)
-      reset('已登录')
-    }, '正在验证…')
+    finishLogin(name, link)
   })
   const nickname = field(box, '注册昵称', '新用户填写，已有账号请留空')
   const read = secret(box, '登录链接', '粘贴邮件中的完整链接', link =>
@@ -320,7 +486,7 @@ function verification(view) {
   box.append(submitButton('确认注册或登录'), button('取消登录', back, 'link fc-wide'))
   ui.body.append(node('h3', '', '请查收登录邮件'),
     hint('长按邮件中的登录按钮，复制链接地址，10 分钟内粘贴到这里。请勿打开、转发或交给 AI。'),
-    node('code', 'fc-code', view.url), box, hint('未收到邮件？请检查垃圾邮件，或取消后再试。'))
+    node('code', 'fc-code', address), box, hint('未收到邮件？请检查垃圾邮件，或取消后再试。'))
 }
 
 function book() {
@@ -350,7 +516,7 @@ function book() {
   const input = field(box, '添加好友', '对方的 16 位好友码')
   input.maxLength = 32
   box.append(submitButton('申请', 'solid'))
-  ui.body.append(profile, box, hint('仅限同一私有信箱内的用户。请私下核对身份。'))
+  ui.body.append(profile, box, hint('只能添加同一好友服务的用户。请私下核对身份。'))
   if (incoming.length) people('收到的申请', incoming, 'incoming')
   people('我的好友', friends, 'friends')
   if (!friends.length) ui.body.append(hint('把你的好友码私下发给对方，或输入对方的好友码。'))
@@ -554,7 +720,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(timer)
     ui?.clearSecret?.()
-  } else if (here()?.page === 'chat') receive()
+  } else if (ui?.tick) ui.tick()
+  else if (here()?.page === 'chat') receive()
   else if (here()?.page === 'home' && api?.url && !ui.body.querySelector('input')?.value) refresh()
 })
 window.addEventListener('pagehide', () => {

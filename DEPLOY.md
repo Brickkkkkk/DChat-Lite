@@ -2,11 +2,13 @@
 
 默认 P2P 聊天不需要这一步。加入同一信箱后，桌面优先直发，直发失败时才把加密文字交给 Cloud Run。安卓好友聊天直接使用信箱。Firestore 暂存密文，接收端确认后清除消息内容，未收取的消息在 24 小时后停止投递。[Firestore TTL](https://docs.cloud.google.com/firestore/native/docs/ttl) 异步清理过期记录，物理删除可能晚于到期时间。服务能看到注册昵称、好友码、设备公钥、通信关系、时间、密文大小等信息，不处理文件或 AI 指令。手机遥控 Codex 与这个信箱无关。
 
+**升级提示**　邮箱验证码需要 v0.7.0 或更新的客户端和信箱。只更新服务端会保留现有登录方式。更新后请按[邮箱验证码](#邮箱验证码)配置发件人。
+
 ## 交给 Agent 部署
 
 将 `PROJECT_ID` 替换为自己有权管理的 Google Cloud 项目 ID，再把这段话交给 Agent。
 
-> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/DEPLOY.md 从 v0.6.1 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
+> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.7.0/DEPLOY.md 从 v0.7.0 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
 
 建议使用独立项目。需要已启用结算，且当前操作者有权限启用 API、管理项目 IAM 和服务账号、部署 Cloud Run 及创建数据库和密钥。部署脚本不会创建项目、绑定结算账号、切换 gcloud 用户或改变默认项目。
 
@@ -17,7 +19,7 @@
 可以使用 [Google Cloud Shell](https://shell.cloud.google.com/) 或装有新版 [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk)、Python 3 和 Bash 的终端。在新目录中取固定版本。
 
 ```sh
-git clone --depth 1 --branch v0.6.1 https://github.com/Brickkkkkk/DeepChat.git
+git clone --depth 1 --branch v0.7.0 https://github.com/Brickkkkkk/DeepChat.git
 cd DeepChat
 PROJECT_ID=替换成你的项目ID
 ```
@@ -36,7 +38,42 @@ bash deploy/cloud.sh deploy "$PROJECT_ID"
 
 看到 `Mailbox ready` 表示新版本就绪且 `/health` 检查通过。首次授权传播可能需要几分钟。失败时查看 Cloud Run 和 Cloud Build 的错误，修正权限后在原项目、原区域重跑。脚本会复用原数据库和密钥。重跑会重新构建、更新服务并恢复自动扩缩，部分完成的资源不会自动回滚。部署不产生邀请。
 
-## 两人私人模式与多端登录
+## 邮箱注册与多端登录
+
+### 邮箱验证码
+
+首次部署或从 v0.6.x 更新时，先用下面的命令准备同一个信箱。此命令会切到私人模式。已经开放注册的服务日常升级请直接执行上方普通部署，保留现有模式。原来的签发密钥和邮箱决定账号标识，保持不变才能沿用已有好友。首次切换到私人模式会停止旧邀请和未绑定邮箱的设备访问。先收完消息，保存本机身份。
+
+```sh
+DCHAT_PRIVATE_MODE=1 bash deploy/cloud.sh deploy "$PROJECT_ID" asia-northeast1
+```
+
+发信组件是可选的 [Google Apps Script 网络应用](https://developers.google.com/apps-script/guides/web)。它使用 [MailApp 发信权限](https://developers.google.com/apps-script/reference/mail/mail-app)，接触收件地址和一次性数字，不读取收件箱，也不接收聊天内容。发件账号的地址可能对收件人可见。
+
+1. 用发件账号在 [Apps Script](https://script.google.com/) 新建独立项目。将 [Code.gs](deploy/google-mail/Code.gs) 放入脚本，打开项目设置中的清单显示选项，使用 [appsscript.json](deploy/google-mail/appsscript.json) 作为清单。只保留该脚本和清单，项目仅所有者可编辑。
+2. 运行一次 `setup`，核对仅申请发信权限。不发测试邮件。在项目设置的脚本属性中查看 `DEEPCHAT_KEY`。此密钥不能放进源码或聊天记录。
+3. 部署为网络应用，以所有者身份运行，允许任何人访问。入口可从公网访问，脚本校验签名、时间和一次性编号后才能发固定模板。若账号禁止匿名访问，请勿直接取消校验。记下部署 ID，勿使用项目 ID、脚本 ID 或整条网址。
+4. 在管理员终端选择下面的一种模式。首次配置按提示输入部署 ID 和脚本属性中的密钥。输入不回显，脚本不会发送测试邮件。两种模式都要求通过图形码和邮箱验证码，均禁用旧邀请注册和邮件链接。
+
+**开放注册**　拿到服务地址的人均可通过邮箱验证注册，无需白名单或邀请。公开安装包不带任何预设服务地址。只把自己的地址交给预期使用者。开放注册不会自动成为好友，申请人仍需好友码并获得对方同意。打开此模式会清空私人名单，原已绑定邮箱账号和仍登记的设备将恢复访问。若以前曾限制某些账号，请先处理历史设备。
+
+```sh
+bash deploy/cloud.sh configure-code "$PROJECT_ID" asia-northeast1 --open
+```
+
+**两人私人模式**　省略 `--open`，按提示输入两个邮箱。暂时不填邮箱时可加 `--empty`，此时所有邮箱均无法登录。已有允许名单时脚本会拒绝用 `--empty` 清空。重新执行私人配置会替换两个邮箱，移除的账号失去访问权。
+
+```sh
+bash deploy/cloud.sh configure-code "$PROJECT_ID" asia-northeast1
+```
+
+发件配置通过标准输入交给 Secret Manager，Cloud Run 使用固定的密钥版本。后续切换模式复用发件配置，先前登录挑战将失效。以上配置命令不更改结算。邮件验证码由 DeepChat 发放，Firebase 原有用户的停用状态不会用于此方式。
+
+图形码由服务端生成，2 分钟内仅能提交一次。它只增加简单脚本的成本，不能证明一定是本人。邮件码限原设备 5 分钟内使用，连续错 5 次作废。同一邮箱每 60 秒至多请求 1 次，每 24 小时至多 3 次，全服务每 24 小时至多 5 次，投递失败也占用次数。图片每 5 分钟限每设备 10 张、全服务 80 张。开放模式另外每天最多处理 600 次签名的登录相关请求，按 UTC 日期分批预留。公开地址可能被滥用，注册和老用户登录共用发信额度。单个信箱累计最多 20 个邮箱账号，最多同时登记 20 台设备，适用于小范围使用。
+
+### 旧版邮件链接
+
+以下步骤用于还在使用 Firebase 邮件链接的信箱。数字验证码服务无需再执行。
 
 如要用邮箱登录，**用下面的第一条部署命令替换上面的普通部署**。已有信箱也可原地升级。切换即停止旧邀请和未绑定邮箱的设备访问，原账号数据保留。建议先收完旧消息，备份本地身份。
 

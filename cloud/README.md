@@ -21,8 +21,9 @@ dchat-lite-v1
 
 | action | 业务对象字段 | 结果 |
 | --- | --- | --- |
-| email_start | email，邀请模式另带 invite | 申请登录邮件，返回绑定当前设备的 challenge |
-| email_login | email, challenge, link, box, keySig, name（可选） | 以邮件原始链接验证邮箱，绑定设备并返回目录 |
+| email_captcha | 空对象 | 返回一次性 captcha 和不含前缀的 Base64 PNG 图形码 |
+| email_start | email，数字模式另带 captcha 和 answer，邀请模式另带 invite | 申请登录邮件，返回绑定当前设备的 challenge，数字模式还返回 method 为 code |
+| email_login | email, challenge, box, keySig，code 或 link 二选一，可选 name | 验证邮箱，绑定设备并返回目录 |
 | revoke | peer | 撤销同账号下另一台设备的访问 |
 | enroll | invite, box, keySig, name（可选） | 管理员的十分钟一次性邀请。带昵称时注册并返回目录，旧客户端只登记设备 |
 | profile | name | 已登记的设备设置或修改昵称，1 至 20 字符 |
@@ -44,7 +45,12 @@ dchat-lite-v1
 
 邮箱登录后的目录另含本人的 `devices`，好友条目的 `devices` 为当前可用的设备公钥列表，空列表表示暂无设备。使用选定的设备公钥查密钥和投递。退出或撤销只移除该设备的信箱权限，保留账号、好友和设备首次绑定关系，不会远程擦除本地数据。安卓内置页面的来源为 `https://appassets.androidplatform.net`，预检放行只用于跨域请求，实际请求仍须签名。
 
-`DCHAT_ACCESS_MODE=private` 时拒绝旧邀请，`DCHAT_PRIVATE_IDS` 为空则禁用登录。名单、账号和发信计数按带密钥的邮箱标识记录。服务在验证时处理邮箱和登录链接，Firebase 负责发信、验证及保存账号。不要记录请求体、邮件链接或返回的令牌。验证码对应的挑战绑定发起设备，有效期十分钟且仅能用一次。
+`DCHAT_ACCESS_MODE=open` 必须搭配 `DCHAT_EMAIL_METHOD=code`，验证邮箱后直接注册，不接受旧邀请注册。开放模式单独按 UTC 日为所有签名的验证码请求共享 600 次额度，每次预留 10 次。
+
+`DCHAT_ACCESS_MODE=private` 时拒绝旧邀请，`DCHAT_PRIVATE_IDS` 为空则禁用登录。名单、账号和发信计数按带密钥的邮箱标识记录。登录挑战绑定发起设备，成功后立即作废。不要记录请求体、图形答案、验证码、邮件链接或返回的令牌。
+
+- `DCHAT_EMAIL_METHOD=code` 使用 [Google 发件配置](../DEPLOY.md#邮箱验证码)。先提交图中 4 位数字字符串作为 `answer`，再提交邮件中的 6 位数字字符串作为 `code`，必须保留前导零。图形码 2 分钟内只有一次答题机会，邮件码 5 分钟内错 5 次作废，同设备重发会替换旧码。验证码模式拒绝链接和直接 `enroll`，缺少发件密钥时关闭发信。图形码只用于降低自动化提交频率。
+- 旧版 `link` 使用 Firebase，`email_start` 不含图形码，`email_login` 中的 `link` 是邮件原始链接，10 分钟内有效。未配置发件方式的邀请制信箱保留原设备注册流程。
 
 ## 额度与保留
 
