@@ -23,7 +23,7 @@ export function memoryStore() {
             return [...data].filter(([id, message]) => id.startsWith(path + '/') && message.deliverUntil > now)
               .sort(([, a], [, b]) => a.deliverUntil - b.deliverUntil)
               .slice(0, limit)
-              .map(([id, message]) => ({ id: id.split('/').at(-1), packet: message.packet }))
+              .map(([id, message]) => ({ ...structuredClone(message), id: id.split('/').at(-1) }))
           }
         })
         for (const [path, value] of writes) data.set(path, value)

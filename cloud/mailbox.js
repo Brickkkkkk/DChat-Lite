@@ -1,22 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { Failure, inviteKey, validate } from './protocol.js'
 import { capacity, detach, enroll, legacy, login, owner, pair, profiles, recent, setName, users } from './accounts.js'
+import { createGroup, deliver, groupsFor, leaveGroup, pruneGroups } from './delivery.js'
 
 const DAY = 86_400_000
 const MEMBERS = 'dchat_control/members'
 const REQUESTS = 'dchat_control/requests'
-const SENDS = 'dchat_control/sends'
 const MAX_REQUESTS = 36_000
 const BLOCK = 100
 const MAX_REQUESTS_PER_ACCOUNT_DAY = 8
 const MAX_PENDING = 4
-
-function inbox(from, to, friendship) {
-  // A new enrollment or friendship must never inherit an old inbox. Keep
-  // the original path only for pairs that have not opted into profiles.
-  const suffix = friendship ? '_' + friendship.id : ''
-  return 'dchat_inboxes/' + from.epoch + '_' + to.epoch + suffix + '/dchat_expiring'
-}
 
 // The roster is a single bounded document. Membership, relationship changes
 // and delivery authorization serialize on it, including across cold starts.
@@ -26,6 +19,7 @@ function prune(roster, now) {
   for (const key of Object.keys(roster.links ?? {})) {
     if (!key.split('_').every(id => active.has(id))) delete roster.links[key]
   }
+  pruneGroups(roster, active, now)
   for (const [key, until] of Object.entries(roster.cooldowns ?? {})) {
     if (until <= now) delete roster.cooldowns[key]
   }
@@ -38,7 +32,7 @@ function directory(roster, device, people) {
   const self = owner(roster, device)
   const { profile, devices } = people.get(self)
   const me = profile.code ? { peer: device, name: profile.name, code: profile.code } : null
-  const view = { me, friends: [], incoming: [], outgoing: [] }
+  const view = { me, friends: [], incoming: [], outgoing: [], groups: groupsFor(roster, people, profile) }
   if (!me) return view
   if (self !== device) view.devices = devices
   for (const [id, user] of people) {
@@ -108,54 +102,39 @@ async function edit(tx, roster, people, { device, nonce }, action, body, now) {
   // the allowed request clock skew, even after the same device rejoins.
   const path = 'dchat_expiring/' + action + '_' + device + '_' + nonce
   if (await tx.get(path)) throw new Failure(409, 'replay')
-  let error
+  let error, group
   if (action === 'leave') detach(roster, device)
   if (action === 'revoke') {
     if (device === body.peer || !me.devices.includes(body.peer)) error = new Failure(409, 'device_changed')
     else {
       detach(roster, body.peer)
       me.devices.splice(me.devices.indexOf(body.peer), 1)
+      me.peer = me.devices[0]
     }
   }
   prune(roster, now)
   if (action === 'profile') setName(roster, me.profile, body.name)
   else if (action === 'request') error = request(roster, people, self, body.code, now)
-  else if (action !== 'leave' && action !== 'revoke') updateLink(roster, people, self, action, body, now)
+  else if (action === 'group_create') group = createGroup(roster, people, me.profile, body, now)
+  else if (action === 'group_leave') leaveGroup(roster, me.profile, body.group)
+  else if (action !== 'leave' && action !== 'revoke') {
+    updateLink(roster, people, self, action, body, now)
+    if (action === 'remove') prune(roster, now)
+  }
   tx.set(MEMBERS, roster)
   tx.set(path, { expiresAt: new Date(now + 300_000) })
-  return error ?? (action === 'leave' ? {} : directory(roster, device, people))
-}
-
-async function send(tx, path, device, { id, packet }, now) {
-  const target = path + '/' + id
-  if (await tx.get(target)) return {}
-  const day = Math.floor(now / DAY)
-  const old = await tx.get(SENDS)
-  if (old?.day > day) throw new Failure(429, 'daily_limit')
-  const quota = old?.day === day ? old : { day, total: 0, devices: {} }
-  const count = quota.devices[device] ?? 0
-  if (count >= 500 || quota.total >= 3000) throw new Failure(429, 'daily_limit')
-  quota.devices[device] = count + 1
-  quota.total++
-  tx.set(SENDS, quota)
-  const expiresAt = new Date(now + DAY)
-  tx.set(target, { packet, deliverUntil: expiresAt, expiresAt })
-  return {}
-}
-
-async function acknowledge(tx, path, ids) {
-  const refs = ids.map(id => path + '/' + id)
-  const messages = await Promise.all(refs.map(ref => tx.get(ref)))
-  // Retain only a short-lived deduplication marker. The packet is removed now.
-  messages.forEach((message, i) => {
-    if (message?.packet) tx.set(refs[i], { expiresAt: message.expiresAt })
-  })
-  return {}
+  if (error || action === 'leave') return error ?? {}
+  const result = directory(roster, device, people)
+  if (group) result.group = group
+  return result
 }
 
 async function apply(tx, action, signed, body, roster, now, auth, verified) {
   const { device } = signed
   if (roster.paused === true) throw new Failure(503, 'paused')
+  // Snapshot only enrollments predating the receipt index. The first roster
+  // write persists this list, so later signups never have to scan old paths.
+  roster.feedUpgrade ??= Object.fromEntries(Object.values(roster.devices).map(d => [d.epoch, '']))
   if (action === 'enroll' || action === 'email_login') {
     if (action === 'enroll') await enroll(tx, roster, device, body, now)
     else await login(tx, roster, device, body, verified, now, capacity(auth.publicTrial))
@@ -170,21 +149,10 @@ async function apply(tx, action, signed, body, roster, now, auth, verified) {
   const own = people.get(owner(roster, device))?.profile
   if (!own) throw new Failure(403, me.account ? 'account_denied' : 'email_required')
   if (action === 'directory') return directory(roster, device, people)
-  if (['profile', 'request', 'accept', 'decline', 'cancel', 'remove', 'leave', 'revoke'].includes(action))
+  if (['profile', 'request', 'accept', 'decline', 'cancel', 'remove',
+    'leave', 'revoke', 'group_create', 'group_leave'].includes(action))
     return edit(tx, roster, people, signed, action, body, now)
-  const target = people.get(owner(roster, body.peer))?.profile
-  const peer = target && roster.devices[body.peer]
-  const link = peer && roster.links?.[pair(own.epoch, target.epoch)]
-  if ((own.code || target?.code) && !link?.accepted) throw new Failure(403, 'not_friends')
-  if (!peer) {
-    if (action === 'poll') return { messages: [] }
-    if (action === 'ack') return {}
-    throw new Failure(404, 'peer_not_enrolled')
-  }
-  if (action === 'key') return { box: peer.box, keySig: peer.keySig }
-  if (action === 'send') return send(tx, inbox(me, peer, link), device, body, now)
-  if (action === 'ack') return acknowledge(tx, inbox(peer, me, link), body.ids)
-  return { messages: await tx.live(inbox(peer, me, link), new Date(now), 10) }
+  return deliver(tx, action, body, roster, people, device, own, now)
 }
 
 // Reserve a small block atomically so idle polls need no writes. A cold start

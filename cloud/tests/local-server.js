@@ -12,14 +12,14 @@ const store = memoryStore()
 const key = process.env.DCHAT_INVITE_KEY
 const auth = process.env.DEEPCHAT_TEST_EMAIL === 'code' ? emailAuth(store, {
   DCHAT_INVITE_KEY: key, DCHAT_EMAIL_METHOD: 'code', DCHAT_ACCESS_MODE: 'private',
-  DCHAT_PRIVATE_IDS: ['a', 'b'].map(u => emailId(Buffer.from(key, 'hex'), u + '@example.test')).join(':')
+  DCHAT_PRIVATE_IDS: ['a', 'b', 'c'].map(u => emailId(Buffer.from(key, 'hex'), u + '@example.test')).join(':')
 }, undefined, {
   digits: size => '012345'.slice(0, size), sendCode: async () => {}
 }) : process.env.DEEPCHAT_TEST_EMAIL === '1' ? {
   mode: process.env.DEEPCHAT_TEST_MIGRATION === '1' ? 'invite' : 'private',
   allowed: () => true,
   async preflight(action, body, device) {
-    if (!/^[ab]@example\.test$/.test(body.email)) throw new Failure(403, 'account_denied')
+    if (!/^[abc]@example\.test$/.test(body.email)) throw new Failure(403, 'account_denied')
     if (action === 'email_start') {
       pending.set(device, body.email)
       return { challenge: 'a'.repeat(32) }

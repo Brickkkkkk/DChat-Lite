@@ -5,6 +5,7 @@
 !package-lock.json
 !server.js
 !mailbox.js
+!delivery.js
 !protocol.js
 !http.js
 !firestore.js

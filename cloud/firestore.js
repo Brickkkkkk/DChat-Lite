@@ -20,7 +20,7 @@ export function firestoreStore({ GOOGLE_CLOUD_PROJECT: projectId, DCHAT_DATABASE
           const query = db.collection(path).where('deliverUntil', '>', now)
             .orderBy('deliverUntil').limit(limit)
           const result = await tx.get(query)
-          return result.docs.map(doc => ({ id: doc.id, packet: doc.get('packet') }))
+          return result.docs.map(doc => ({ ...doc.data(), id: doc.id }))
         }
       }), { maxAttempts: 3 })
     },

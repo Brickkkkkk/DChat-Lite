@@ -12,14 +12,14 @@ function respond(res, status, value) {
   res.end(JSON.stringify(value))
 }
 
-async function readBody(req) {
+async function readBody(req, limit) {
   if (req.headers['content-type']?.split(';')[0].toLowerCase() !== 'application/json')
     throw new Failure(415, 'json_required')
   const bytes = []
   let size = 0
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length
-    if (size > MAX_BODY) throw new Failure(413, 'too_large')
+    if (size > limit) throw new Failure(413, 'too_large')
     bytes.push(chunk)
   }
   return parseJSON(Buffer.concat(bytes))
@@ -52,13 +52,13 @@ export function mailboxServer(dispatch, clock = Date.now) {
         requests = 0
         enrollments = 0
       }
-      const route = /^\/v1\/(email_captcha|email_start|email_login|revoke|enroll|key|send|poll|ack|leave|profile|directory|request|accept|decline|cancel|remove)$/.exec(req.url)
+      const route = /^\/v1\/(email_captcha|email_start|email_login|revoke|enroll|key|send|poll|ack|leave|profile|directory|request|accept|decline|cancel|remove|group_create|group_leave|group_keys|group_send|inbox|inbox_ack)$/.exec(req.url)
       if (!route || req.method !== 'POST') throw new Failure(404, 'not_found')
       // Reject bursts before parsing bodies or checking signatures. Separate
       // the public registration budget so it can't consume the chat budget.
       if ((route[1] === 'enroll' || route[1].startsWith('email_')) ? ++enrollments > 30 : ++requests > 1200)
         throw new Failure(429, 'rate_limit')
-      const result = await dispatch(route[1], await readBody(req))
+      const result = await dispatch(route[1], await readBody(req, route[1] === 'group_send' ? 514 * 1024 : MAX_BODY))
       respond(res, 200, result)
     } catch (error) {
       req.resume()

@@ -23,13 +23,18 @@ function fields(object, keys) {
     && Object.keys(object).length === keys.length && keys.every(key => Object.hasOwn(object, key)))
 }
 
-function displayName(value) {
+function displayName(value, maxLength = 20) {
   check(typeof value === 'string' && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value),
     400, 'invalid_name')
   const name = value.trim().normalize('NFC')
-  check(/[^\s\p{Default_Ignorable_Code_Point}]/u.test(name) && [...name].length <= 20,
+  check(/[^\s\p{Default_Ignorable_Code_Point}]/u.test(name) && [...name].length <= maxLength,
     400, 'invalid_name')
   return name
+}
+
+function validateIds(ids) {
+  check(Array.isArray(ids) && ids.length > 0 && ids.length <= 10
+    && ids.every(id => matches(id, messageId)) && new Set(ids).size === ids.length)
 }
 
 export function inviteKey(value) {
@@ -68,7 +73,9 @@ export function validate(action, request, key, now) {
   const { device, ts, nonce: challenge, payload, signature: sig } = request
   check(matches(device, hex32) && matches(challenge, nonce) && matches(sig, signature))
   check(Number.isSafeInteger(ts) && Math.abs(Math.floor(now / 1000) - ts) <= 120, 401, 'stale_request')
-  const body = parseJSON(decode(payload, 12_288))
+  // Only a group fan-out can contain up to 7 accounts × 5 devices × 8 KiB,
+  // plus Base64URL and JSON framing. Keep the original limit everywhere else.
+  const body = parseJSON(decode(payload, action === 'group_send' ? 384 * 1024 : 12_288))
   const publicKey = createPublicKey({
     key: Buffer.concat([ed25519, Buffer.from(device, 'hex')]), format: 'der', type: 'spki'
   })
@@ -134,13 +141,43 @@ export function validate(action, request, key, now) {
     case 'send':
       fields(body, ['peer', 'id', 'packet'])
       check(matches(body.id, messageId))
-      decode(body.packet, 8192)
+      check(decode(body.packet, 8192)[0] !== 2) // v2 is reserved for group_send.
       break
     case 'ack':
       fields(body, ['peer', 'ids'])
-      check(Array.isArray(body.ids) && body.ids.length > 0 && body.ids.length <= 10
-        && body.ids.every(id => matches(id, messageId)) && new Set(body.ids).size === body.ids.length)
+      validateIds(body.ids)
       break
+    case 'group_create':
+      fields(body, ['name', 'peers'])
+      check(Array.isArray(body.peers) && body.peers.length >= 2 && body.peers.length <= 7
+        && body.peers.every(peer => matches(peer, hex32) && peer !== device)
+        && new Set(body.peers).size === body.peers.length)
+      return { name: displayName(body.name, 24), peers: body.peers }
+    case 'group_leave':
+    case 'group_keys':
+      fields(body, ['group'])
+      check(matches(body.group, messageId))
+      return body
+    case 'group_send': {
+      fields(body, ['group', 'id', 'packets'])
+      check(matches(body.group, messageId) && matches(body.id, messageId)
+        && Array.isArray(body.packets) && body.packets.length > 0 && body.packets.length <= 35)
+      const seen = new Set()
+      for (const item of body.packets) {
+        fields(item, ['peer', 'packet'])
+        check(matches(item.peer, hex32) && item.peer !== device && !seen.has(item.peer))
+        seen.add(item.peer)
+        const bytes = decode(item.packet, 8192)
+        // v2 includes the group UUID inside the signed, encrypted body.
+        check(bytes.length >= 150 && bytes[0] === 2)
+      }
+      return body
+    }
+    case 'inbox_ack':
+      fields(body, ['receipts'])
+      validateIds(body.receipts)
+      return body
+    case 'inbox':
     case 'directory':
     case 'leave':
       fields(body, [])
