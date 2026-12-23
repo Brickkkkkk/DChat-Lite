@@ -6,7 +6,9 @@
 
 **联系自己的 Agent**，在安卓的「联系人」中选择不同电脑上的 Codex、DSH 或 Antigravity，查看余额与重置时间。每台电脑需单独授权。登录好友账号不会开放电脑控制。
 
-[下载安卓 APK](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.0/DeepChat-Android-0.6.0.apk) · [桌面私聊插件](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.6.0) · [Agent 电脑端](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.0/DeepChat-Agent-Desktop.zip) · [安卓安装与构建](android/README.md)
+[下载安卓 APK](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.1/DeepChat-Android-0.6.0.apk) · [桌面私聊插件](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.6.1) · [Agent 电脑端](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.1/DeepChat-Agent-Desktop.zip) · [安卓安装与构建](android/README.md)
+
+**v0.6.1 修复 DSH 桌面端误报「请在本机桌面版 DSH 中打开」和内嵌页无法显示的问题。** 同一台电脑上的私聊插件共用本地服务，请[一起升级](INSTALL.md#从-dchat-lite-升级)。安卓沿用 0.6.0。
 
 ## 好友私聊
 
@@ -30,19 +32,19 @@ Lightweight one-to-one P2P text chat for DeepSeek Harness, Codex and WorkBuddy. 
 | [WorkBuddy](plugins/workbuddy/README.md) | Windows x64 | 重启后说「打开 DeepChat」，在右侧浏览器打开 |
 | [DeepSeek Harness](plugins/dsh/README.md) | macOS · Apple 芯片，Windows x64 | 在桌面侧栏点击 DeepChat |
 
-[下载 v0.6.0 安装包](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.6.0) · [手动安装与卸载](INSTALL.md) · [配对和隐私说明](USAGE.md)
+[下载 v0.6.1 安装包](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.6.1) · [手动安装与卸载](INSTALL.md) · [配对和隐私说明](USAGE.md)
 
 ## 什么时候需要自建信箱
 
 安卓好友私聊和桌面好友功能需要同一私有信箱。两人只需一方部署一次。公开安装包没有预设服务地址。默认采用一次性邀请，邮箱登录需额外配置。私人模式仅允许名单中的邮箱登录，名单为空时关闭登录。请私下分发地址和邀请，勿公开登录链接、密钥或身份目录。云资源可能产生费用。[部署、预算与停用](DEPLOY.md)
 
-> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/DEPLOY.md 使用已启用结算的项目 PROJECT_ID 部署私有信箱。验证服务后停止，不要新开结算、创建邀请或读取密钥。
+> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/DEPLOY.md 使用已启用结算的项目 PROJECT_ID 部署私有信箱。验证服务后停止，不要新开结算、创建邀请或读取密钥。
 
 ## 手机联系 Agent
 
 在每台电脑运行独立的 Node.js 22.12+ 服务，通过可信私网 HTTPS 与手机配对。默认新开简报会话，不载入桌面旧对话。[配置和配对](mobile/README.md)
 
-> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/mobile/README.md 安装 DeepChat Agent 电脑端。核对发布包并运行 --check 即可，不要配置网络或代我配对。
+> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/mobile/README.md 安装 DeepChat Agent 电脑端。核对发布包并运行 --check 即可，不要配置网络或代我配对。
 
 ## 在 DSH 中搜索
 
@@ -55,7 +57,7 @@ https://raw.githubusercontent.com/Brickkkkkk/DeepChat/main/index.json
 搜索 `DeepChat`、`私聊` 或 `WorkBuddy`。核对安装来源是 `Brickkkkkk/DeepChat`。也可通过已初始化的桌面配置直接安装，先完全退出 DSH。
 
 ```sh
-dsh plugin --profile desktop add "github:Brickkkkkk/DeepChat#v0.6.0"
+dsh plugin --profile desktop add "github:Brickkkkkk/DeepChat#v0.6.1"
 ```
 
 ## 使用边界

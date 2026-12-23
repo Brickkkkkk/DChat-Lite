@@ -12,7 +12,7 @@ DeepChat 沿用 DChat Lite 的插件标识 `dchat-lite` 和设备配对。默认
 
 与安卓或多位好友聊天时，点「好友」加入同一个私有信箱。按管理员设置使用邀请或邮箱登录。在邮件中复制登录链接，回到私聊页粘贴。私下交换 16 位好友码，核对身份后同意申请。若对方有多台设备，请选定收件设备。不要将邀请、链接或私信交给 AI。
 
-已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/USAGE.md)
+已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/USAGE.md)
 
 如不想经过 AI，在本目录用 PowerShell 运行 `& ".\plugins\dchat-lite\skills\dchat-lite\bin\dchat-lite.exe" start`，手动打开上述网址。仅当要关闭本机所有 DeepChat 入口时，把命令末尾的 `start` 换成 `stop`。卸载时在相应的插件、技能或连接器列表中移除。
 

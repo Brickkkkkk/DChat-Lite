@@ -1,13 +1,15 @@
 # DeepChat 手机端 · Android
 
-下载 [DeepChat-Android-0.6.0.apk](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.0/DeepChat-Android-0.6.0.apk)，与[校验清单](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.0/SHA256SUMS)核对。需要 Android 9 或更新版本和已更新的 Android System WebView。正式包沿用原签名证书，可直接覆盖升级。请勿先卸载，以免丢失本机身份和配对。
+桌面版 v0.6.1 附带的仍是原签名的安卓 0.6.0。手机已安装此版本时无需更新。
+
+下载 [DeepChat-Android-0.6.0.apk](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.1/DeepChat-Android-0.6.0.apk)，与[校验清单](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.6.1/SHA256SUMS)核对。需要 Android 9 或更新版本和已更新的 Android System WebView。正式包沿用原签名证书，可直接覆盖升级。请勿先卸载，以免丢失本机身份和配对。
 
 ## 独立使用好友私聊
 
 1. 无需配对电脑。打开「好友」，向管理员索取已启用邮箱登录的信箱地址。私人模式需先加入允许名单，空名单禁止登录。默认邀请制下每次登录都需新邀请。
 2. **已有桌面 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓**，避免创建无法合并的第二个账号。输入地址和邮箱，核对后申请邮件。长按邮件中的登录按钮复制链接地址，10 分钟内回到应用粘贴，勿打开、转发或交给 AI。
 3. 双方私下交换 16 位好友码，核对身份后同意申请。点好友选择对方设备，在聊天页前台自动收信，也可手动刷新。加密留言最长保留 24 小时。昵称和好友同步，密钥和历史留在各自设备。「我的设备」可退出本机或撤销其他设备。
-4. 每个邮箱账号最多登录 5 台设备。本机身份绑定原邮箱。发信次数受限，使用前请确认地址和邮箱。[详细限制与隐私](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/USAGE.md)
+4. 每个邮箱账号最多登录 5 台设备。本机身份绑定原邮箱。发信次数受限，使用前请确认地址和邮箱。[详细限制与隐私](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/USAGE.md)
 
 ## 单独连接自己的 Agent
 

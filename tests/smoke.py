@@ -13,6 +13,13 @@ def http(path, headers=None, body=None):
         response = conn.getresponse()
         if response.status in (200, 204, 400):
             assert response.getheader("Cache-Control") == "no-store"
+        if path == "/":
+            policy = response.getheader("Content-Security-Policy", "")
+            ancestors = [d.split()[1:] for d in policy.split(";")
+                         if d.split()[:1] == ["frame-ancestors"]]
+            assert len(ancestors) == 1 and set(ancestors[0]) == {
+                "'self'", "http://127.0.0.1:*", "http://localhost:*", "dsh-app://app"
+            }, policy
         return response.status, response.read()
     finally:
         conn.close()
@@ -41,6 +48,8 @@ with tempfile.TemporaryDirectory() as work:
         h={"X-DChat":"1"}
         assert http("/api/state")[0]==403
         assert http("/api/state",dict(h, Origin="https://example.invalid"))[0]==403
+        # The desktop shell can embed the panel, but cannot read the API directly.
+        assert http("/api/state",dict(h, Origin="dsh-app://app"))[0]==403
         data=json.loads(http("/api/state",h)[1])
         assert data["peer"] is None and len(data["me"])==64 and not data["messages"]
         assert data["pendingCount"] == 0 and data["queueError"] is None

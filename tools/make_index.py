@@ -30,7 +30,7 @@ def make_index(commit: str, timestamp: int) -> dict:
         },
         "versions": [
             {
-                "version": "0.6.0",
+                "version": "0.6.1",
                 "publishTimestamp": timestamp,
                 "source": {"type": "git", "url": REPOSITORY, "commit": commit},
             }

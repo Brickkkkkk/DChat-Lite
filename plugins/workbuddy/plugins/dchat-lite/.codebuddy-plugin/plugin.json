@@ -1,6 +1,6 @@
 {
   "name": "dchat-lite",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "在 WorkBuddy 的浏览器面板中打开 DeepChat 好友私聊。只提供本地入口，配对和聊天由用户完成。",
   "author": {"name": "DeepChat"},
   "keywords": ["deepchat", "dchat", "chat", "私聊"]

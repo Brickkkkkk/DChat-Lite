@@ -6,7 +6,7 @@
 
 将 `PROJECT_ID` 替换为自己有权管理的 Google Cloud 项目 ID，再把这段话交给 Agent。
 
-> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/DEPLOY.md 从 v0.6.0 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
+> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/DEPLOY.md 从 v0.6.1 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
 
 建议使用独立项目。需要已启用结算，且当前操作者有权限启用 API、管理项目 IAM 和服务账号、部署 Cloud Run 及创建数据库和密钥。部署脚本不会创建项目、绑定结算账号、切换 gcloud 用户或改变默认项目。
 
@@ -17,7 +17,7 @@
 可以使用 [Google Cloud Shell](https://shell.cloud.google.com/) 或装有新版 [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk)、Python 3 和 Bash 的终端。在新目录中取固定版本。
 
 ```sh
-git clone --depth 1 --branch v0.6.0 https://github.com/Brickkkkkk/DeepChat.git
+git clone --depth 1 --branch v0.6.1 https://github.com/Brickkkkkk/DeepChat.git
 cd DeepChat
 PROJECT_ID=替换成你的项目ID
 ```

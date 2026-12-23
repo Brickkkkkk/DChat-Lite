@@ -23,9 +23,13 @@ window.__ModuleLoader__.load({
         const abort = new AbortController()
         setStatus('starting')
         const timeout = setTimeout(() => { abort.abort(); setStatus('failed') }, 24000)
+        const headers = { 'X-DChat-Lite': 'open' }
+        if (window.location.protocol === 'dsh-app:' && window.location.host === 'app') {
+          headers['X-DChat-Desktop'] = 'dsh-app://app'
+        }
         fetch('/api/dchat-lite/start', {
           method: 'POST', credentials: 'same-origin', mode: 'same-origin', cache: 'no-store',
-          headers: { 'X-DChat-Lite': 'open' }, signal: abort.signal
+          headers, signal: abort.signal
         }).then(res => {
           if (!abort.signal.aborted) setStatus(res.status === 204 ? 'ready' : res.status === 403 ? 'local' : 'failed')
         }).catch(() => {

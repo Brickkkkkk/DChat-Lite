@@ -1,10 +1,10 @@
-# DeepChat 0.6.0  ·  好友文字私聊
+# DeepChat 0.6.1  ·  好友文字私聊
 
-**安卓** 打开「好友」就能独立登录私有信箱，不需要连接电脑。**桌面端** 可以在 Codex、DSH 和 WorkBuddy 的私聊页使用同一信箱，也能免注册直接配对。好友不会获得电脑控制权限。联系自己的 Agent 和查看余额另见[手机端说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/mobile/README.md)。
+**安卓** 打开「好友」就能独立登录私有信箱，不需要连接电脑。**桌面端** 可以在 Codex、DSH 和 WorkBuddy 的私聊页使用同一信箱，也能免注册直接配对。好友不会获得电脑控制权限。联系自己的 Agent 和查看余额另见[手机端说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/mobile/README.md)。
 
 ## 邮箱登录和好友
 
-1. **准备信箱**　两人向同一位管理员索取可信的私有信箱地址。自建服务默认用一次性邀请，邮箱登录需管理员配置。邀请制信箱每次邮箱登录需要一份新邀请。私人模式由管理员先添加邮箱，允许名单为空时无法登录。[部署说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/DEPLOY.md)
+1. **准备信箱**　两人向同一位管理员索取可信的私有信箱地址。自建服务默认用一次性邀请，邮箱登录需管理员配置。邀请制信箱每次邮箱登录需要一份新邀请。私人模式由管理员先添加邮箱，允许名单为空时无法登录。[部署说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/DEPLOY.md)
 2. **已有 v0.5 好友先迁移**　保留原设备身份和信箱地址，勿先退出旧账号。升级服务和原电脑后，在原电脑点「好友 → 绑定邮箱」，用尚未在该信箱创建账号的邮箱验证。若信箱已切换为私人模式，管理员先将该邮箱加入允许名单，再在原电脑用邮箱登录。原昵称、好友码和好友关系会保留。完成后再登录安卓。两个已有账号不能合并。
 3. **收取登录邮件**　点「好友」，填写信箱地址和邮箱。也可用管理员邀请填入地址。核对域名再发送。收到邮件后长按或右键登录按钮，复制链接地址，10 分钟内回到申请登录的设备粘贴完整链接。新用户可填昵称，已有账号留空。不要打开、转发链接或交给 AI。
 4. **申请好友**　私下交换 16 位好友码。一方输入后申请，另一方核对身份后同意或拒绝。申请可撤回。昵称可能重复，没有公开用户列表。好友码不能代替登录邀请。
@@ -51,4 +51,4 @@
 
 ## 源码与验证
 
-Rust 1.100。项目内执行 `cargo build --locked --release`。Windows 在 Windows x64 环境编译，Mac 在 Apple 芯片环境编译。运行 `cargo test --locked --release`、`node --test plugin.test.mjs` 和 `python3 tests/smoke.py <本机可执行文件>`。集成测试使用回环地址与临时目录。有 Node 22 和 Python 3 时，还可运行 `cargo test --release --locked offline_pair -- --ignored`，以及 `npm --prefix cloud test` 和 `python3 -m unittest discover -s deploy`。使用 `python3 tools/package.py <Mac二进制> <Windows二进制>` 生成四个私聊插件包和一个电脑端包。桌面私聊插件不依赖额外的 Node 或 Python 运行时，DSH 脚本由宿主执行。安卓构建见[安卓说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.0/android/README.md)。
+Rust 1.100。项目内执行 `cargo build --locked --release`。Windows 在 Windows x64 环境编译，Mac 在 Apple 芯片环境编译。运行 `cargo test --locked --release`、`node --test plugin.test.mjs` 和 `python3 tests/smoke.py <本机可执行文件>`。集成测试使用回环地址与临时目录。有 Node 22 和 Python 3 时，还可运行 `cargo test --release --locked offline_pair -- --ignored`，以及 `npm --prefix cloud test` 和 `python3 -m unittest discover -s deploy`。使用 `python3 tools/package.py <Mac二进制> <Windows二进制>` 生成四个私聊插件包和一个电脑端包。桌面私聊插件不依赖额外的 Node 或 Python 运行时，DSH 脚本由宿主执行。安卓构建见[安卓说明](https://github.com/Brickkkkkk/DeepChat/blob/v0.6.1/android/README.md)。

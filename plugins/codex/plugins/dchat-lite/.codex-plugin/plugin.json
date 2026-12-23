@@ -1,6 +1,6 @@
 {
   "name": "dchat-lite",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "打开 DeepChat 好友私聊。另有可选的手机简报模式。",
   "author": {"name": "DeepChat"},
   "skills": "./skills/",
