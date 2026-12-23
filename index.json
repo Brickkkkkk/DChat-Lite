@@ -39,12 +39,12 @@
       },
       "versions": [
         {
-          "version": "0.6.1",
-          "publishTimestamp": 1797994805,
+          "version": "0.7.0",
+          "publishTimestamp": 1797997863,
           "source": {
             "type": "git",
             "url": "https://github.com/Brickkkkkk/DeepChat",
-            "commit": "61f9fc8ec8bac23d978e04f00e8b9e799d66ea02"
+            "commit": "84ff41594e095892b98e0160633f3270d68a174a"
           }
         }
       ]
