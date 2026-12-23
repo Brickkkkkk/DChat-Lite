@@ -90,3 +90,7 @@ test('invalid sender, unexpected redirects and forged delivery receipts fail clo
     assert.equal(count, 1)
   }
 })
+
+test('Apps Script deployment uses integer literals its parser accepts', () => {
+  assert.doesNotMatch(source, /\b[0-9]+_[0-9]/)
+})

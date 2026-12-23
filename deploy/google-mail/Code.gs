@@ -22,7 +22,7 @@ function signedMessage_(event) {
   }
   if (difference) return null
   const data = JSON.parse(input.payload)
-  if (!Number.isSafeInteger(data.at) || Math.abs(Date.now() - data.at) > 90_000 ||
+  if (!Number.isSafeInteger(data.at) || Math.abs(Date.now() - data.at) > 90000 ||
       typeof data.nonce !== 'string' || !/^[a-f0-9]{32}$/.test(data.nonce) ||
       typeof data.email !== 'string' || data.email.length > 254 ||
       !/^[a-z0-9_+%'.-]+@[a-z0-9.-]+\.[a-z0-9-]+$/.test(data.email) ||
@@ -37,7 +37,7 @@ function reserve_(nonce) {
   try {
     const props = PropertiesService.getScriptProperties()
     const now = Date.now()
-    const recent = JSON.parse(props.getProperty('RECENT') || '[]').filter(x => now - x.at < 86_400_000)
+    const recent = JSON.parse(props.getProperty('RECENT') || '[]').filter(x => now - x.at < 86400000)
     if (recent.length >= 5 || recent.some(x => x.nonce === nonce)) return false
     props.setProperty('RECENT', JSON.stringify(recent.concat({ nonce, at: now })))
     return true
