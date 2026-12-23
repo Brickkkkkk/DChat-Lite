@@ -1,6 +1,6 @@
 {
   "name": "dchat-lite",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "打开 DeepChat 消息与好友。另有可选的手机简报模式。",
   "author": {"name": "DeepChat"},
   "skills": "./skills/",
@@ -9,7 +9,7 @@
   "interface": {
     "displayName": "DeepChat",
     "shortDescription": "消息与好友和可选的 Codex 手机简报",
-    "longDescription": "用邮箱验证码登录，添加好友，发起群聊，在会话列表查看未读消息。也可以使用设备码直接配对。待发消息加密保存在本机，双方连接后自动发送。插件工具不提供读写私信功能。手机任务可选简报模式，精简操作说明和结果。",
+    "longDescription": "用邮箱验证码登录，添加好友，发起群聊，可在会话列表实时收取新消息。也可以使用设备码直接配对。待发消息加密保存在本机，双方连接后自动发送。插件工具不提供读写私信功能。手机任务可选简报模式，精简操作说明和结果。",
     "category": "Productivity",
     "defaultPrompt": ["打开 DeepChat 私聊", "用手机简报模式处理下一项任务"],
     "brandColor": "#365BFA",

@@ -407,6 +407,33 @@ async function test() {
     await visible('rooms')
     assert.equal(await room('周末去看海').count(), 0)
     assert.equal(await page.locator('#rooms img').count(), 0)
+    // Earlier fixtures exercise clients on a legacy service. Negotiate a
+    // local wait now and deliver a revision without advancing any timers.
+    Object.assign(state, { wait: true, revision: 'before' })
+    await page.evaluate(async snapshot => {
+      const original = window.fetch
+      window.fetch = (path, options) => {
+        if (path !== '/api/state') return original(path, options)
+        if (options.headers['X-DChat-Wait'] !== '1') return Promise.resolve(Response.json(snapshot))
+        return new Promise((resolve, reject) => {
+          const signal = options.signal
+          const wait = window.held = {
+            revision: options.headers['X-DChat-Revision'],
+            reply: value => resolve(Response.json(value))
+          }
+          signal.addEventListener('abort', () => { wait.cancelled = true; reject(signal.reason) })
+        })
+      }
+      await poll()
+    }, state)
+    await page.waitForFunction(() => window.held?.revision === 'before')
+    state.revision = 'after'
+    Object.assign(state.conversations.at(-1), { unread: 2, text: '已实时收取', lastId: 'next' })
+    await page.evaluate(value => window.held.reply(value), state)
+    await page.waitForFunction(() => window.held?.revision === 'after')
+    assert.equal(await page.textContent('#totalBadge'), '2')
+    await click('cover')
+    assert.equal(await page.evaluate(() => window.held.cancelled), true)
     assert.deepEqual(errors, [])
     console.log('Desktop email, groups, unified conversations and unread tests passed (offline browser, simulated API).')
   } finally {

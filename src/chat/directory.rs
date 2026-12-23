@@ -47,6 +47,9 @@ struct List {
     groups: Vec<groups::Group>,
     #[serde(skip)]
     supports_inbox: bool,
+    // A device-scoped read capability, deliberately excluded from UI state.
+    #[serde(skip)]
+    signal: Option<String>,
 }
 
 fn name_ok(name: &str) -> bool {
@@ -97,7 +100,13 @@ impl List {
             }
         }
         let supports_inbox = value.get("groups").is_some();
+        let signal = value
+            .get("signal")
+            .and_then(Value::as_str)
+            .filter(|url| signals::valid_endpoint(url))
+            .map(str::to_owned);
         let mut list: Self = serde_json::from_value(value).context(BAD)?;
+        list.signal = signal;
         list.supports_inbox = supports_inbox;
         if let Some(me) = &list.me {
             ensure!(
@@ -154,6 +163,15 @@ impl List {
 }
 
 impl Directory {
+    pub(super) fn subscription(&self) -> Option<(&str, Instant)> {
+        if !self.global_inbox() {
+            return None;
+        }
+        Some((
+            self.data.as_ref()?.signal.as_deref()?,
+            self.authorized_until?,
+        ))
+    }
     // On restart a saved manual pair may also be a friend. Wait for the
     // first directory response before choosing legacy versus shared polling.
     pub(super) fn initial_sync_pending(&self) -> bool {
@@ -259,7 +277,7 @@ impl Chat {
     // A successful refresh permits manual reselection, not auto-reconnect.
     pub(super) fn check_lease(&self, r: &mut Room) {
         if r.directory.expire_login() {
-            r.revision += 1;
+            r.changed();
         }
         if (r.directory.active.is_some() || r.active_group.is_some())
             && r.directory
@@ -272,7 +290,7 @@ impl Chat {
             }
             r.directory.active = None;
             r.directory.error = "设备授权已过期，请联网刷新后重新选择好友".into();
-            r.revision += 1;
+            r.changed();
         }
     }
 
@@ -303,7 +321,7 @@ impl Chat {
                     if let Some(current) = r.cloud.mailbox.as_mut() {
                         current.invalidate();
                     }
-                    r.revision += 1;
+                    r.changed();
                 }
             }
         }
@@ -343,7 +361,7 @@ impl Chat {
             ensure!(r.directory.pending.is_none(), "请先取消邮箱登录");
             r.cloud.busy = true;
             r.directory.busy = true;
-            r.revision += 1;
+            r.changed();
         }
         let result = async {
             let data = mailbox.register(&self.secret, invite, Some(name)).await?;
@@ -372,7 +390,7 @@ impl Chat {
             .err()
             .map(ToString::to_string)
             .unwrap_or_default();
-        r.revision += 1;
+        r.changed();
     }
 
     fn update_list(&self, r: &mut Room, list: List, removed: Option<&Selection>) -> Result<()> {
@@ -425,7 +443,7 @@ impl Chat {
         r.directory.revoked = false;
         r.directory.authorized_until = Some(Instant::now() + LEASE);
         if !was_global && r.directory.global_inbox() {
-            r.cloud.next_check = None;
+            r.cloud.last_check = None;
         }
         self.refresh_inbox(r)?;
         cleanup
@@ -504,7 +522,7 @@ impl Chat {
                 let base = r.base;
                 self.switch_locked(&mut r, base)?;
                 r.directory.active = None;
-                r.revision += 1;
+                r.changed();
                 return Ok(());
             }
             let mailbox = r.cloud.mailbox.clone().context("请先登录信箱")?;
@@ -540,7 +558,7 @@ impl Chat {
             }
             r.directory.busy = true;
             r.directory.next_sync = Some(Instant::now() + SYNC_AFTER);
-            r.revision += 1;
+            r.changed();
             mailbox
         };
         let result = async {

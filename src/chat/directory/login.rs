@@ -152,7 +152,7 @@ impl Chat {
                 ensure!(!r.directory.busy, "请等待当前操作完成");
                 r.directory.pending = None;
                 r.directory.error.clear();
-                r.revision += 1;
+                r.changed();
                 Ok(())
             }
             _ => anyhow::bail!(BAD),
@@ -176,7 +176,7 @@ impl Chat {
         self.check_login_locked(r, mailbox)?;
         r.directory.busy = true;
         r.cloud.busy = true;
-        r.revision += 1;
+        r.changed();
         Ok(())
     }
 

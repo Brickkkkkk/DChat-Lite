@@ -256,7 +256,7 @@ impl Chat {
                 },
                 0,
             );
-            r.revision += 1;
+            r.changed();
             (mailbox, expected)
         };
         let result = async {
@@ -315,7 +315,7 @@ impl Chat {
             .and_then(|history| history.iter_mut().find(|m| m.mine && m.id == id))
         {
             message.status = if result.is_ok() { "queued" } else { "failed" };
-            r.revision += 1;
+            r.changed();
         }
         result
     }

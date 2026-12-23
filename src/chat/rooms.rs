@@ -15,7 +15,7 @@ impl Room {
         } else if let Some(messages) = self.parked.get_mut(&peer) {
             if let Some(m) = messages.iter_mut().find(|m| m.mine && m.id == id) {
                 m.status = status;
-                self.revision += 1;
+                self.changed();
             }
         }
     }
@@ -107,7 +107,7 @@ impl Chat {
         ensure!(next != Some(self.secret.public()), "不能与本机配对");
         if r.peer == next {
             if r.active_group.take().is_some() {
-                r.revision += 1;
+                r.changed();
             }
             return Ok(());
         }
@@ -134,12 +134,12 @@ impl Chat {
         r.messages = messages;
         r.peer = next;
         r.active_group = None;
-        let next_check = r.cloud.next_check;
+        let last_check = r.cloud.last_check;
         r.cloud.contact_changed();
         if r.directory.global_inbox() {
-            r.cloud.next_check = next_check;
+            r.cloud.last_check = last_check;
         }
-        r.revision += 1;
+        r.changed();
         self.change.send_replace(next);
         Ok(())
     }
@@ -158,7 +158,7 @@ impl Chat {
         }
         r.parked.remove(&peer);
         self.clear_inbox(r, &inbox::Target::Device(peer))?;
-        r.revision += 1;
+        r.changed();
         if base {
             storage::remove(&self.dir).context("配对已移除，无法清除本机待发队列")?;
         }

@@ -7,11 +7,17 @@ pub(super) struct Cloud {
     pub(super) mailbox: Option<Mailbox>,
     pub(super) busy: bool,
     status: String,
-    pub(super) next_check: Option<Instant>,
+    pub(super) last_check: Option<Instant>,
+    pub(super) streaming: bool,
     pub(super) epoch: u64,
 }
 
 impl Cloud {
+    pub(super) fn due(&self) -> bool {
+        let seconds = if self.streaming { 300 } else { 60 };
+        self.last_check
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(seconds))
+    }
     pub(super) fn load(dir: &Path) -> Self {
         let path = dir.join("mailbox");
         if !path.exists() {
@@ -40,7 +46,7 @@ impl Cloud {
     }
     pub(super) fn contact_changed(&mut self) {
         self.epoch += 1;
-        self.next_check = None;
+        self.last_check = None;
         if self.mailbox.is_some() {
             self.status.clear();
         }
@@ -59,7 +65,7 @@ impl Chat {
                 Err(e) => e.to_string(),
             };
         }
-        r.revision += 1;
+        r.changed();
         outcome
     }
     pub async fn join(&self, text: String) -> Result<()> {
@@ -75,7 +81,7 @@ impl Chat {
             ensure!(!r.cloud.busy, "请等待信箱操作完成");
             ensure!(!r.directory.login_pending(), "请先取消邮箱登录");
             r.cloud.busy = true;
-            r.revision += 1;
+            r.changed();
         }
         let result = async {
             mailbox.enroll(&self.secret, invite).await?;
@@ -101,7 +107,7 @@ impl Chat {
             r.cloud.mailbox = None;
             r.cloud.contact_changed();
             r.cloud.busy = true;
-            r.revision += 1;
+            r.changed();
             mailbox
         };
         let outcome = match mailbox.leave(&self.secret).await {
@@ -137,7 +143,8 @@ impl Chat {
             mailbox.queue(&self.secret, &peer, &id, packet).await,
         )
     }
-    // All panels and conversations share a single automatic batch per minute.
+    // All panels and conversations share one fallback schedule. A failed
+    // stream shortens the interval immediately, even after a recent poll.
     pub fn check_mail(self: &Shared) {
         {
             let mut r = self.room.lock().unwrap();
@@ -145,11 +152,11 @@ impl Chat {
                 || r.directory.initial_sync_pending()
                 || r.cloud.mailbox.is_none()
                 || r.cloud.busy
-                || r.cloud.next_check.is_some_and(|t| t > Instant::now())
+                || !r.cloud.due()
             {
                 return;
             }
-            r.cloud.next_check = Some(Instant::now() + Duration::from_secs(60));
+            r.cloud.last_check = Some(Instant::now());
         }
         let chat = self.clone();
         tokio::spawn(async move {
@@ -157,8 +164,27 @@ impl Chat {
         });
     }
     pub async fn poll(&self) -> Result<()> {
+        self.poll_for(false).await
+    }
+
+    pub(super) async fn poll_hint(&self) {
+        let _ = self.poll_for(true).await;
+    }
+
+    async fn poll_for(&self, hinted: bool) -> Result<()> {
         let (mailbox, peer, epoch) = {
             let mut r = self.room.lock().unwrap();
+            if hinted {
+                if !r.directory.global_inbox()
+                    || *self.panel_until.borrow() <= tokio::time::Instant::now()
+                {
+                    return Ok(());
+                }
+                if r.cloud.busy || r.directory.syncing() {
+                    self.inbox_ready.notify_one();
+                    return Ok(());
+                }
+            }
             ensure!(!r.cloud.busy, "正在收信，请稍候");
             let (mailbox, epoch) = r.cloud.snapshot().context("未启用信箱")?;
             let peer = if r.directory.global_inbox() {
@@ -168,8 +194,8 @@ impl Chat {
                 Some(r.peer.context("请先配对")?)
             };
             r.cloud.busy = true;
-            r.cloud.next_check = Some(Instant::now() + Duration::from_secs(60));
-            r.revision += 1;
+            r.cloud.last_check = Some(Instant::now());
+            r.changed();
             (mailbox, peer, epoch)
         };
         let result = async {

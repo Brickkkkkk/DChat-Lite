@@ -1,6 +1,10 @@
 package io.github.brickkkkkk.deepchat;
 
 import android.app.Activity;
+import android.Manifest;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.provider.Settings;
 import android.content.res.AssetManager;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -15,6 +19,8 @@ import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -30,6 +36,11 @@ public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://" + HOST + "/";
     private WebView page;
+    private WebMessagePort port;
+    private MessageAlerts alerts;
+    private String permissionFor;
+    private boolean resumed, grant;
+    private static final int NOTIFICATIONS = 9;
 
     // Each Android application already has its own sandbox. Keep this WebView's
     // origin store separate from any future default browser profile in this app.
@@ -52,6 +63,7 @@ public final class MainActivity extends Activity {
             });
         }
         setContentView(frame);
+        alerts = MessageAlerts.get(this);
         page = new WebView(this);
         frame.addView(page, FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         WebSettings settings = page.getSettings();
@@ -88,23 +100,102 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() { back(); }
-    @Override protected void onPause() { page.onPause(); super.onPause(); }
-    @Override protected void onResume() { super.onResume(); page.onResume(); }
+    @Override protected void onPause() {
+        resumed = false;
+        alerts.detach(this);
+        page.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        page.onResume();
+        alerts.attach(this);
+        applyGrant();
+    }
+
+    void post(String event) {
+        if (port != null) {
+            try { port.postMessage(new WebMessage(event)); }
+            catch (IllegalStateException stale) { port = null; }
+        }
+    }
+
+    private boolean localPage(String url) {
+        return HOME.equals(url) || (url != null && url.startsWith(HOME + "#"));
+    }
+
+    // Create a channel only for the bundled main document. Never attach a
+    // global JavascriptInterface or send a token/endpoint back to a document.
+    private void connectPage() {
+        if (port != null) port.close();
+        WebMessagePort[] pair = page.createWebMessageChannel();
+        port = pair[0];
+        port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort sender, WebMessage message) {
+                if (sender != port || !localPage(page.getUrl())) return;
+                String command = message.getData();
+                if (command == null || command.length() > 320) return;
+                if (command.startsWith("bind:")) alerts.bind(command.substring(5));
+                else if ("off".equals(command)) alerts.disable();
+                else if ("fetched".equals(command)) alerts.fetched();
+                else if ("settings".equals(command) && resumed) {
+                    Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    try { startActivity(intent); }
+                    catch (RuntimeException ignored) { post("blocked"); }
+                } else if ("on".equals(command) && resumed && !alerts.endpoint().isEmpty()) {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        permissionFor = alerts.endpoint();
+                        requestPermissions(new String[]{ Manifest.permission.POST_NOTIFICATIONS }, NOTIFICATIONS);
+                    } else alerts.enable();
+                }
+            }
+        });
+        page.postWebMessage(new WebMessage("deepchat-alerts-v1", new WebMessagePort[]{ pair[1] }),
+                Uri.parse("https://" + HOST));
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code != NOTIFICATIONS) return;
+        grant = results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (grant) applyGrant();
+        else {
+            permissionFor = null;
+            post("blocked");
+        }
+    }
+
+    private void applyGrant() {
+        if (!resumed || !grant) return;
+        grant = false;
+        if (alerts.endpoint().equals(permissionFor)) alerts.enable();
+        permissionFor = null;
+    }
 
     @Override
     protected void onDestroy() {
+        if (port != null) port.close();
+        port = null;
         ((FrameLayout) page.getParent()).removeView(page);
         page.destroy();
         super.onDestroy();
     }
 
-    private static final class LocalClient extends WebViewClient {
+    private final class LocalClient extends WebViewClient {
         private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; "
                 + "connect-src https:; img-src 'self' data:; manifest-src 'self'; "
                 + "frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
         private final AssetManager assets;
 
         LocalClient(AssetManager assets) { this.assets = assets; }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            if (localPage(url) && port == null && !isDestroyed()) connectPage();
+        }
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -116,7 +207,7 @@ public final class MainActivity extends Activity {
             handler.cancel();
         }
 
-        private static WebResourceResponse blocked() {
+        private WebResourceResponse blocked() {
             return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden",
                     null, new ByteArrayInputStream(new byte[0]));
         }

@@ -53,7 +53,7 @@ impl Room {
     pub(super) fn sending(&mut self, id: &str, status: &'static str) {
         if let Some(m) = self.messages.iter_mut().find(|m| m.mine && m.id == id) {
             m.status = status;
-            self.revision += 1;
+            self.changed();
         }
         self.trim_history();
     }
@@ -86,12 +86,12 @@ impl Chat {
         let dir = self.queue_dir(r, peer)?;
         if storage::save(&dir, &self.secret, &peer, &next).is_err() {
             r.queue_error = Some(QueueError::Write);
-            r.revision += 1;
+            r.changed();
             anyhow::bail!("{WRITE_ERROR}");
         }
         r.snapshot = next;
         r.queue_error = None;
-        r.revision += 1;
+        r.changed();
         Ok(())
     }
     pub(super) fn enqueue(&self, r: &mut Room, wire: Wire, at: u64) -> Result<()> {
@@ -157,7 +157,7 @@ impl Chat {
         }
         r.queue_error = None;
         r.messages.clear();
-        r.revision += 1;
+        r.changed();
         Ok(())
     }
     #[cfg(test)]

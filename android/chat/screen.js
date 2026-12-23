@@ -23,6 +23,72 @@ open.append(openCount)
 document.querySelector('#chat header').append(agentCount)
 openCount.hidden = agentCount.hidden = true
 
+// The Android-owned channel is transferred solely to the packaged, HTTPS
+// document. No mailbox key, peer, text, or agent data crosses this bridge.
+let channel, boundSignal, streaming = false, background = false, permissionBlocked = false
+let lastPull = 0, throttledUntil = 0
+function configureSignals() {
+  if (!channel) return
+  const candidate = directory?.groups && directory.signal
+  const target = typeof candidate === 'string' && candidate.length <= 300 ? candidate : ''
+  if (target === boundSignal) return
+  boundSignal = target
+  streaming = background = permissionBlocked = false
+  channel.postMessage('bind:' + target)
+}
+function signalWake(openInbox = false, refreshContacts = false) {
+  if (!api?.url || !directory?.groups) return
+  if (openInbox && !here() && !busy) open.click()
+  const due = Math.max(lastPull + 800, throttledUntil)
+  nextInbox = Math.min(nextInbox, due)
+  if (refreshContacts) nextDirectory = Math.min(nextDirectory, due)
+  scheduleMail()
+}
+if (location.origin === 'https://appassets.androidplatform.net') {
+  window.addEventListener('message', event => {
+    if (event.data !== 'deepchat-alerts-v1' || event.ports?.length !== 1 || channel) return
+    channel = event.ports[0]
+    channel.onmessage = ({ data }) => {
+      if (!boundSignal || typeof data !== 'string') return
+      if (data === 'wake' || data === 'open' || data === 'resume' || data === 'refresh') {
+        signalWake(data === 'open', data === 'refresh')
+      } else if (data === 'blocked' || data === 'allowed') permissionBlocked = data === 'blocked'
+      else if (/^state:(?:off|waiting|live):(?:on|off)$/.test(data)) {
+        streaming = data.startsWith('state:live:')
+        background = data.endsWith(':on')
+        if (background) permissionBlocked = false
+        if (!streaming) {
+          nextInbox = Math.max(throttledUntil, Math.min(nextInbox, Date.now() + 60000))
+          scheduleMail()
+        }
+      }
+      ui?.alerts?.()
+    }
+    if (directory || !savedMailbox(localStorage)) configureSignals()
+  })
+}
+function alertControls(profile) {
+  const row = node('div', 'row fc-alerts')
+  const details = node('div', 'title')
+  const caption = node('small')
+  const toggle = button('', () => {
+    if (!boundSignal || !channel) return
+    channel.postMessage(background ? 'off' : permissionBlocked ? 'settings' : 'on')
+  })
+  details.append(node('span', '', '后台提醒'), caption)
+  row.append(details, toggle)
+  profile.append(row)
+  ui.alerts = () => {
+    row.hidden = !boundSignal || !channel
+    caption.textContent = permissionBlocked ? '请在系统中允许通知' :
+      background ? (streaming ? '已连接 · 只提示有新消息' : '正在连接 · 省电模式可能延迟') :
+        '开启后显示常驻通知，省电模式可能延迟'
+    toggle.textContent = background ? '关闭' : permissionBlocked ? '去设置' : '开启'
+    toggle.setAttribute('aria-label', toggle.textContent + '后台提醒')
+  }
+  ui.alerts()
+}
+
 function node(tag, className, text) {
   const item = document.createElement(tag)
   if (className) item.className = className
@@ -98,6 +164,7 @@ function controls() {
 }
 function setDirectory(data) {
   directory = data
+  configureSignals()
   nextDirectory = Date.now() + 90000
   for (const [key, room] of rooms) if (!connected(room.route)) rooms.delete(key)
   for (const item of api.restoreUnread()) deliver(item)
@@ -106,6 +173,8 @@ function setDirectory(data) {
 function forget() {
   generation++
   directory = null
+  configureSignals()
+  lastPull = throttledUntil = 0
   rooms.clear()
   clearTimeout(mailTimer)
   nextInbox = nextDirectory = skipped = 0
@@ -761,6 +830,7 @@ function book() {
     }
   }))
   profile.append(row, share)
+  alertControls(profile)
   const actions = node('div', 'fc-actions')
   const openRequests = () => {
     push('requests')
@@ -968,7 +1038,7 @@ function scheduleMail() {
   clearTimeout(mailTimer)
   if (busy || polling || document.hidden || !api?.url || !directory) return
   let due
-  if (directory.groups) due = Math.min(nextInbox, nextDirectory)
+  if (directory.groups) due = Math.max(throttledUntil, Math.min(nextInbox, nextDirectory))
   else if (here()?.page === 'chat' && connected(here())) due = nextInbox
   else return
   mailTimer = setTimeout(receive, Math.max(0, due - Date.now()))
@@ -989,6 +1059,7 @@ async function refreshDirectory() {
 async function receive(manual = false) {
   clearTimeout(mailTimer)
   if (busy || document.hidden || polling || !directory || !api?.url) return
+  if (Date.now() < throttledUntil) return scheduleMail()
   const epoch = generation, view = here()
   polling = true
   controls()
@@ -999,11 +1070,15 @@ async function receive(manual = false) {
         if (generation !== epoch) return
       }
       if (directory.groups && (manual || Date.now() >= nextInbox)) {
-        nextInbox = Date.now() + 60000
+        lastPull = Date.now()
+        nextInbox = lastPull + (streaming ? 300000 : 60000)
         // A newly added group/device may have sent a message since the last
         // directory. Reuse the same inbox batch after one membership refresh.
-        const { items, full, skipped: invalid } = await api.inbox(nextDirectory - Date.now() < 85000 ? refreshDirectory : null)
+        const { items, full, more, unknown, skipped: invalid } = await api.inbox(refreshDirectory)
         if (generation !== epoch) return
+        if (!unknown && !full) channel?.postMessage('fetched')
+        if (more) signalWake()
+        else if (unknown) nextInbox = Math.min(nextInbox, Date.now() + 15000)
         skipped += invalid
         for (const item of items) deliver(item)
         showActivity()
@@ -1024,9 +1099,10 @@ async function receive(manual = false) {
     }
   } catch (error) {
     if (generation === epoch) {
+      nextInbox = Math.min(nextInbox, Date.now() + 15000)
       if (error.code === 'daily_limit' || error.code === 'rate_limit') {
         const retry = Date.now() + (error.code === 'daily_limit' ? 900000 : 90000)
-        nextInbox = nextDirectory = retry
+        throttledUntil = nextInbox = nextDirectory = retry
       }
       if (expired(error) || (!busy && view === here() && ui)) {
         if (ui) ui.pollError = true
@@ -1115,7 +1191,7 @@ document.addEventListener('visibilitychange', () => {
   } else if (ui?.tick) ui.tick()
   else if (api?.url && directory) {
     markVisible()
-    nextInbox = 0
+    nextInbox = Math.max(lastPull + 800, throttledUntil)
     scheduleMail()
   } else if (here()?.page === 'home' && api?.url) refresh()
 })

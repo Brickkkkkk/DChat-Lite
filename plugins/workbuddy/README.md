@@ -1,6 +1,6 @@
 # DeepChat · Windows WorkBuddy
 
-[下载 v0.8.0](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/DeepChat-WorkBuddy-Windows-x64.zip) · [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/SHA256SUMS) · [从旧版升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/INSTALL.md#从-dchat-lite-升级)
+[下载 v0.9.0](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/DeepChat-WorkBuddy-Windows-x64.zip) · [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/SHA256SUMS) · [从旧版升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/INSTALL.md#从-dchat-lite-升级)
 
 本包是含技能与 MCP 入口的本地插件市场。先将 `DeepChat-WorkBuddy-Windows-x64.zip` 完整解压到准备长期保留的目录。请选择一种安装方式。若要先试用，可双击 `Open-Windows.cmd`，再从 WorkBuddy 右栏的内置浏览器打开 http://127.0.0.1:17643/ 。
 
@@ -20,7 +20,7 @@ DeepChat 沿用 DChat Lite 的插件标识 `dchat-lite` 和设备配对。默认
 
 旧版服务可在「更多选项」中选择邮件链接。未开通邮箱的邀请制信箱可选「仅用邀请注册单设备账号」。不要将邀请、验证码、链接或私信交给 AI。
 
-已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/USAGE.md)
+已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/USAGE.md)
 
 如不想经过 AI，在本目录用 PowerShell 运行 `& ".\plugins\dchat-lite\skills\dchat-lite\bin\dchat-lite.exe" start`，手动打开上述网址。仅当要关闭本机所有 DeepChat 入口时，把命令末尾的 `start` 换成 `stop`。卸载时在相应的插件、技能或连接器列表中移除。
 

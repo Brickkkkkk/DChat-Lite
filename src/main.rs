@@ -152,7 +152,8 @@ fn routes(st: App) -> Router {
                     s.chat.check_directory();
                     s.chat.check_mail();
                     let known = h.get("x-dchat-revision").and_then(|v| v.to_str().ok());
-                    match s.chat.delta(known) {
+                    let wait = h.get("x-dchat-wait").is_some_and(|v| v == "1");
+                    match s.chat.wait_delta(known, wait).await {
                         Some(data) => Json(data).into_response(),
                         None => StatusCode::NO_CONTENT.into_response(),
                     }

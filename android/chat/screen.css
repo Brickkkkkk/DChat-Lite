@@ -111,6 +111,8 @@
 #friendPanel code { display: block; overflow-wrap: anywhere; user-select: all; font-size: 12px; }
 #friendPanel .fc-code { background: var(--soft); padding: 12px; border-radius: 11px; margin: 13px 0; }
 #friendPanel .fc-card { padding-bottom: 6px; }
+#friendPanel .fc-alerts { padding: 9px 0 0; margin-top: 9px; border-top: 1px solid var(--line); }
+#friendPanel .fc-alerts small { white-space: normal; line-height: 1.5; font-size: 12px; }
 #friendPanel .fc-card bdi { font-size: 17px; }
 #friendPanel .fc-card code { font-size: 15px; font-weight: 600; }
 #friendPanel .fc-actions {

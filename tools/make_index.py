@@ -16,21 +16,21 @@ def make_index(commit: str, timestamp: int) -> dict:
         "name": "dsh-plugin-dchat-lite",
         "title": "DeepChat · 消息与好友",
         "description": {
-            "zh": "在 DSH 侧边栏用邮箱验证码登录，首次登录自动注册。在会话列表收取好友私信和群聊，查看未读数。支持 DSH、Codex、WorkBuddy 和安卓。支持免注册直接配对、本机加密待发和已配对手机的 DSH 余额查询。适用于 macOS arm64 和 Windows x64。",
-            "en": "Sign in by email code in the DSH sidebar. First-time users are registered automatically. See direct and group messages with unread counts across conversations. Works with DSH, Codex, WorkBuddy and Android. Direct pairing and an encrypted outbox are also available. Supports macOS arm64 and Windows x64.",
+            "zh": "在 DSH 侧边栏用邮箱验证码登录，首次登录自动注册。实时接收好友私信和群聊消息，查看未读数。支持安卓后台提醒。支持 DSH、Codex、WorkBuddy 和安卓。支持免注册直接配对、本机加密待发和已配对手机的 DSH 余额查询。适用于 macOS arm64 和 Windows x64。",
+            "en": "Sign in by email code in the DSH sidebar. First-time users are registered automatically. Receive direct and group messages in real time, with optional Android background alerts. Works with DSH, Codex, WorkBuddy and Android. Direct pairing and an encrypted outbox are also available. Supports macOS arm64 and Windows x64.",
         },
         "author": "Brickkkkkk",
         "homepage": REPOSITORY,
         "repository": {"url": REPOSITORY},
         "metadata": {
             "keywords": [
-                "DeepChat", "DChat Lite", "dchat-lite", "离线发送", "邮箱登录", "好友", "邮箱注册", "friends", "私聊", "群聊", "未读", "聊天", "chat",
+                "DeepChat", "DChat Lite", "dchat-lite", "离线发送", "邮箱登录", "好友", "邮箱注册", "friends", "私聊", "群聊", "未读", "实时消息", "聊天", "chat",
                 "DSH", "Antigravity", "余额", "P2P", "离线信箱", "DeepSeek Harness", "Codex", "WorkBuddy",
             ]
         },
         "versions": [
             {
-                "version": "0.8.0",
+                "version": "0.9.0",
                 "publishTimestamp": timestamp,
                 "source": {"type": "git", "url": REPOSITORY, "commit": commit},
             }

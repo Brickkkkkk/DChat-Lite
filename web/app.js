@@ -11,6 +11,7 @@ let me = '', peer = '', online = false, ready = false, busy = false;
 let mailboxUrl = '', checking = false, pendingInvite = '';
 let covered = false, revision = 0, pollTimer, toastTimer, pending;
 let lastVersion = '';
+let waitForChange = false, stateRequest;
 let transcript = [], lastDay = '';
 let directory = { me: null, friends: [], incoming: [], outgoing: [] };
 let contactPage = '', target = null, listVersion = '', deviceVersion = '';
@@ -259,16 +260,17 @@ function toast(value) {
   el('toast').hidden = false;
   toastTimer = setTimeout(() => { el('toast').hidden = true; }, 2200);
 }
-async function request(path, body) {
+async function request(path, body, signal) {
   const headers = { 'X-DChat': '1' };
   if (path === 'state' && lastVersion) headers['X-DChat-Revision'] = lastVersion;
+  if (path === 'state' && lastVersion && waitForChange) headers['X-DChat-Wait'] = '1';
   if (path === 'state' && !document.hidden && !covered) headers['X-DChat-Visible'] = '1';
   if (body) headers['Content-Type'] = 'application/json';
   const res = await fetch('/api/' + path, {
     method: body ? 'POST' : 'GET',
     headers, mode: 'same-origin', cache: 'no-store', redirect: 'error',
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(body ? 30000 : 8000)
+    signal: signal || AbortSignal.timeout(body ? 30000 : 8000)
   });
   if (res.status === 204) return null;
   const data = await res.json();
@@ -415,6 +417,7 @@ function updateMailbox(cloud) {
   if (changed) showMailbox();
 }
 function refresh(data) {
+  waitForChange = data.wait === true;
   ready = true;
   const next = data.directory || { me: null, friends: [], incoming: [], outgoing: [] };
   const accountChanged = me !== data.me || directory.me?.code !== next.me?.code || mailboxUrl !== (data.cloud?.url || '');
@@ -517,6 +520,7 @@ function refresh(data) {
   }
 }
 function disconnected() {
+  waitForChange = false;
   lastVersion = '';
   forgetView();
   ready = online = false;
@@ -530,9 +534,12 @@ function disconnected() {
 async function poll() {
   clearTimeout(pollTimer);
   if (covered || busy) return;
+  stateRequest?.abort();
+  const controller = stateRequest = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 12000);
   const ticket = ++revision;
   try {
-    const data = await request('state');
+    const data = await request('state', undefined, controller.signal);
     if (ticket === revision && data) {
       refresh(data);
       lastVersion = data.revision || '';
@@ -540,8 +547,13 @@ async function poll() {
   } catch {
     if (ticket === revision) disconnected();
   } finally {
+    clearTimeout(deadline);
+    if (controller === stateRequest) stateRequest = undefined;
     if (ticket === revision) {
-      pollTimer = setTimeout(poll, document.hidden ? 15000 : 2000);
+      // A single local request waits for the next revision. This keeps
+      // hidden panels responsive without polling the cloud per window.
+      if (waitForChange && lastVersion) queueMicrotask(poll);
+      else pollTimer = setTimeout(poll, document.hidden ? 15000 : 2000);
     }
   }
 }
@@ -549,6 +561,7 @@ async function write(op, body, done, errorBox) {
   if (busy || covered || !ready) return;
   busy = true;
   revision++;
+  stateRequest?.abort();
   clearTimeout(pollTimer);
   error(errorBox);
   const cancelButtons = el('messages').querySelectorAll('.cancelSend');
@@ -1430,6 +1443,7 @@ function cover() {
   window.getSelection()?.removeAllRanges();
   groupDialog.close();
   covered = true;
+  stateRequest?.abort();
   document.title = 'DeepChat';
   el('rooms').replaceChildren();
   roomsVersion = '';

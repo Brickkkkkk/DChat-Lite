@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "DeepChat · Messages and friends",
-    "description": "Read direct and group messages in one inbox with unread counts. Chat from DeepSeek Harness with DSH, Codex or WorkBuddy users. Pair by device code or sign in by email and add friends. DeepChat sends messages over P2P and encrypts pending messages on this device until both sides reconnect. A self-hosted mailbox is optional. The plugin does not forward messages to AI conversations."
+    "description": "Receive private and group messages in real time with unread counts. Chat from DeepSeek Harness with DSH, Codex or WorkBuddy users. Pair by device code or sign in by email and add friends. DeepChat sends messages over P2P and encrypts pending messages on this device until both sides reconnect. A self-hosted mailbox is optional. The plugin does not forward messages to AI conversations."
   }
 }

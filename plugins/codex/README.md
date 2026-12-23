@@ -1,6 +1,6 @@
 # DeepChat · Codex
 
-[下载 v0.8.0](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/DeepChat-Codex-Mac-arm64.zip) · [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/SHA256SUMS) · [从旧版升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/INSTALL.md#从-dchat-lite-升级)
+[下载 v0.9.0](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/DeepChat-Codex-Mac-arm64.zip) · [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/SHA256SUMS) · [从旧版升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/INSTALL.md#从-dchat-lite-升级)
 
 适用于 Apple 芯片 Mac 的本机 Codex。将 `DeepChat-Codex-Mac-arm64.zip` 解压到准备长期保留的目录，保留隐藏文件。双击 `Install.command`，它会用 ChatGPT 桌面端内置的 Codex CLI 或已安装的 CLI 注册本地插件市场并安装插件。如果不想用脚本，在这个目录中手动运行以下命令，或添加市场后到桌面端插件目录的「DeepChat 本地插件」下安装。
 
@@ -21,9 +21,9 @@ DeepChat 沿用 DChat Lite 的插件标识和设备配对。默认通过 P2P 聊
 
 旧版服务可在「更多选项」中选择邮件链接。未开通邮箱的邀请制信箱可选「仅用邀请注册单设备账号」。不要将邀请、验证码、链接或私信交给 AI。
 
-已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/USAGE.md)
+已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/USAGE.md)
 
-想让手机上看到的任务回复更短，可在任务开头输入 `$mobile-brief`，或明确要求「手机简报模式」。手机可以[单独配对 Agent 电脑端](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/mobile/README.md)，也可使用官方 [远程连接](https://learn.chatgpt.com/docs/remote-connections)。技能只影响回复风格和按需查阅策略，无法限制客户端渲染历史。已有长对话可另开短任务。
+想让手机上看到的任务回复更短，可在任务开头输入 `$mobile-brief`，或明确要求「手机简报模式」。手机可以[单独配对 Agent 电脑端](https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/mobile/README.md)，也可使用官方 [远程连接](https://learn.chatgpt.com/docs/remote-connections)。技能只影响回复风格和按需查阅策略，无法限制客户端渲染历史。已有长对话可另开短任务。
 
 如不想经过 AI，进入本目录执行 `./plugins/dchat-lite/bin/dchat-lite start`，手动打开上述网址。仅当要关闭本机所有 DeepChat 入口时执行 `./plugins/dchat-lite/bin/dchat-lite stop`。卸载依次运行 `codex plugin remove dchat-lite@dchat-local` 和 `codex plugin marketplace remove dchat-local`。
 

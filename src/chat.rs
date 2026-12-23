@@ -6,6 +6,7 @@ mod local_tests;
 mod offline;
 mod outbox;
 mod rooms;
+mod signals;
 mod storage;
 use anyhow::{ensure, Context, Result};
 use iroh::{
@@ -78,13 +79,16 @@ struct Room {
     peer: Option<PublicKey>,
     connection: Option<Connection>,
     messages: VecDeque<Message>,
-    revision: u64,
+    revision: watch::Sender<u64>,
 }
 impl Room {
+    fn changed(&self) {
+        self.revision.send_modify(|n| *n += 1);
+    }
     fn push(&mut self, m: Message) {
         self.messages.push_back(m);
         self.trim_history();
-        self.revision += 1;
+        self.changed();
     }
     fn live(&self) -> Option<&Connection> {
         self.connection
@@ -97,7 +101,7 @@ impl Room {
         }
         if let Some(c) = self.connection.take() {
             c.close(0u32.into(), b"bye");
-            self.revision += 1;
+            self.changed();
         }
     }
 }
@@ -139,6 +143,7 @@ pub struct Chat {
     secret: SecretKey,
     room: Mutex<Room>,
     wake: Notify,
+    inbox_ready: Notify,
     panel_until: watch::Sender<tokio::time::Instant>,
     change: watch::Sender<Option<PublicKey>>,
 }
@@ -176,6 +181,7 @@ impl Chat {
             dir,
             secret,
             wake: Notify::new(),
+            inbox_ready: Notify::new(),
             panel_until: watch::channel(tokio::time::Instant::now()).0,
             room: Mutex::new(Room {
                 cloud,
@@ -192,8 +198,7 @@ impl Chat {
                 peer,
                 connection: None,
                 messages,
-                revision: u32::from_be_bytes(Uuid::new_v4().as_bytes()[..4].try_into().unwrap())
-                    as u64,
+                revision: watch::channel(rand::random()).0,
             }),
             change,
         }))
@@ -202,10 +207,23 @@ impl Chat {
     fn view(&self) -> Value {
         self.delta(None).unwrap()
     }
+    // Subscribe before testing the revision so a concurrent arrival can
+    // never fall between the delta check and the beginning of the wait.
+    pub async fn wait_delta(&self, known: Option<&str>, wait: bool) -> Option<Value> {
+        if !wait || known.is_none() {
+            return self.delta(known);
+        }
+        let mut changes = self.room.lock().unwrap().revision.subscribe();
+        if let Some(data) = self.delta(known) {
+            return Some(data);
+        }
+        let _ = timeout(Duration::from_secs(5), changes.changed()).await;
+        self.delta(known)
+    }
     pub fn delta(&self, known: Option<&str>) -> Option<Value> {
         let mut r = self.room.lock().unwrap();
         self.check_lease(&mut r);
-        let tag = format!("{}-{}", r.revision, u8::from(r.live().is_some()));
+        let tag = format!("{}-{}", *r.revision.borrow(), u8::from(r.live().is_some()));
         if known == Some(tag.as_str()) {
             return None;
         }
@@ -225,7 +243,7 @@ impl Chat {
             "activeGroup":r.active_group,"conversations":r.conversations(),
             "pendingCount":r.snapshot.pending.len(),"queueError":r.queue_error.map(outbox::QueueError::message),
             "cloud":r.cloud.view(),"directory":directory,
-            "online":r.live().is_some(),"messages":messages,"revision":tag
+            "online":r.live().is_some(),"messages":messages,"revision":tag,"wait":true
         }))
     }
     pub fn pair(&self, raw: &str) -> Result<()> {
@@ -250,7 +268,7 @@ impl Chat {
         r.base = Some(pk);
         r.peer = Some(pk);
         r.cloud.contact_changed();
-        r.revision += 1;
+        r.changed();
         self.change.send_replace(Some(pk));
         Ok(())
     }
@@ -315,9 +333,8 @@ impl Chat {
         );
         result.map(|_| ())
     }
-    // A background panel polls every 15s. Suspend P2P when all panels stop
-    // polling instead of acknowledging unseen messages for the full 30 min
-    // that the local service keeps its in-memory history alive.
+    // Both visible and hidden panels hold a short local wait. Stop all
+    // network workers when that lease expires, including on older clients.
     pub fn panel_poll(&self) {
         self.panel_until
             .send_replace(tokio::time::Instant::now() + Duration::from_secs(25));
@@ -345,6 +362,8 @@ impl Chat {
             tokio::select! {
                 _ = idle => self.room.lock().unwrap().drop_connection(),
                 _ = self.network_while_open() => break,
+                _ = self.signals() => break,
+                _ = self.pull_when_notified() => break,
             }
         }
     }
@@ -410,7 +429,7 @@ impl Chat {
             ensure!(Some(c.remote_id()) == r.peer, "unpaired");
             r.drop_connection();
             r.connection = Some(c.clone());
-            r.revision += 1;
+            r.changed();
         }
         let _ = self.serve_peer(&c).await;
         let mut r = self.room.lock().unwrap();

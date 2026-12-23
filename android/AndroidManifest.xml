@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.brickkkkkk.deepchat"
-    android:versionCode="10"
-    android:versionName="0.8.0">
+    android:versionCode="11"
+    android:versionName="0.9.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING"/>
     <application
         android:label="DeepChat"
         android:icon="@drawable/launcher"
@@ -17,6 +21,8 @@
         android:usesCleartextTraffic="false"
         android:enableOnBackInvokedCallback="true">
         <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true"/>
+        <service android:name=".MessageService" android:exported="false"
+            android:foregroundServiceType="remoteMessaging"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

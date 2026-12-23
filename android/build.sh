@@ -14,7 +14,7 @@ PY
 mkdir -p "$output"
 tmp="$(mktemp -d "$output/compile.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
-mkdir "$tmp/assets" "$tmp/classes" "$tmp/dex"
+mkdir "$tmp/generated" "$tmp/assets" "$tmp/classes" "$tmp/dex"
 cp -R "$project/res" "$tmp/res"
 mkdir -p "$tmp/res/drawable-nodpi"
 public="$project/../mobile/public"
@@ -29,8 +29,8 @@ node "$project/chat/bundle.js" "$tmp/assets"
 cp "$public/logo.png" "$tmp/res/drawable-nodpi/jellyfish.png"
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/resources.zip"
 "$tools/aapt2" link -o "$tmp/base.apk" -I "$jar" --manifest "$project/AndroidManifest.xml" \
-    -A "$tmp/assets" "$tmp/resources.zip"
-javac --release 8 -encoding UTF-8 -g:none -classpath "$jar" -d "$tmp/classes" "$project/src/MainActivity.java"
+    -A "$tmp/assets" --java "$tmp/generated" "$tmp/resources.zip"
+javac --release 8 -encoding UTF-8 -g:none -classpath "$jar" -d "$tmp/classes" "$tmp/generated/io/github/brickkkkkk/deepchat/R.java" "$project/src/"*.java
 "$tools/d8" --release --min-api 28 --lib "$jar" --output "$tmp/dex" \
     "$tmp/classes"/io/github/brickkkkkk/deepchat/*.class
 

@@ -452,12 +452,16 @@ export function createSession(identity, storage, transport = post) {
       discard(() => false)
       const restoredItems = restoreUnread()
       const { items, receipts, unknown, full, skipped } = collect(messages)
+      let more = false
       if (receipts.length) {
         // A lost ACK is safe. A replay of the same verified ID is re-ACKed
         // without adding another message or incrementing an unread count.
-        await call('inbox_ack', { receipts }).catch(error => { if (!url) throw error })
+        try {
+          await call('inbox_ack', { receipts })
+          more = receipts.length === 10
+        } catch (error) { if (!url) throw error }
       }
-      return { items: restoredItems.concat(items), unknown, full, skipped }
+      return { items: restoredItems.concat(items), unknown, full, skipped, more }
     },
     async poll(peer) {
       const relation = relationship(peer)

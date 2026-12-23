@@ -334,7 +334,7 @@ impl Chat {
         if marker.is_some_and(|m| m.unread != 0) {
             self.read_inbox(&mut r, &target)?;
             r.marks.get_mut(&target).unwrap().unread = 0;
-            r.revision += 1;
+            r.changed();
         }
         Ok(())
     }
@@ -345,7 +345,7 @@ impl Chat {
         ensure!(r.active_group.as_deref() == Some(id), STALE);
         self.clear_inbox(&mut r, &Target::Group(id.to_owned()))?;
         r.groups.remove(id);
-        r.revision += 1;
+        r.changed();
         Ok(())
     }
 
@@ -456,11 +456,11 @@ impl Chat {
                 let mut history = r.take_history(&peer, &snapshot);
                 append(&mut history, message, snapshot.pending.len());
                 r.parked.insert(peer, history);
-                r.revision += 1;
+                r.changed();
             }
             Target::Group(id) => {
                 append(r.groups.entry(id).or_default(), message, 0);
-                r.revision += 1;
+                r.changed();
             }
         }
         Ok(())
@@ -532,6 +532,11 @@ impl Chat {
                 .request(&self.secret, "inbox_ack", json!({"receipts":accepted}))
                 .await
                 .context("已收取，未确认服务端清除")?;
+            // A burst may collapse into a single signal. Drain the next
+            // page only after the current receipts have been committed.
+            if accepted.len() == 10 {
+                self.inbox_ready.notify_one();
+            }
         }
         if let Some(e) = failed {
             return Err(e);

@@ -16,7 +16,7 @@
 
 将 `PROJECT_ID` 替换为自己有权管理的 Google Cloud 项目 ID，再把这段话交给 Agent。
 
-> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/DEPLOY.md 从 v0.8.0 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
+> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/DEPLOY.md 从 v0.9.0 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
 
 建议使用独立项目。需要已启用结算，且当前操作者有权限启用 API、管理项目 IAM 和服务账号、部署 Cloud Run 及创建数据库和密钥。部署脚本不会创建项目、绑定结算账号、切换 gcloud 用户或改变默认项目。
 
@@ -27,7 +27,7 @@
 可以使用 [Google Cloud Shell](https://shell.cloud.google.com/) 或装有新版 [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk)、Python 3 和 Bash 的终端。在新目录中取固定版本。
 
 ```sh
-git clone --depth 1 --branch v0.8.0 https://github.com/Brickkkkkk/DeepChat.git
+git clone --depth 1 --branch v0.9.0 https://github.com/Brickkkkkk/DeepChat.git
 cd DeepChat
 PROJECT_ID=替换成你的项目ID
 ```
@@ -136,3 +136,14 @@ bash deploy/cloud.sh pause "$PROJECT_ID"
 确认永久停用后，在控制台核对项目和区域，再按需删除 Cloud Run 服务 `dchat-lite`、同名 Firestore 数据库、上述密钥、两条专用服务账号及对应 IAM 授权和专用预算。删除数据库会丢失未收取消息和设备登记。清理 Artifact Registry 和 Cloud Build 暂存时只删除本服务的镜像和源码对象，保留共享仓库、存储桶和其他项目资源。
 
 本地无云验证可运行 `python3 -m unittest discover -s deploy`，使用模拟 CLI 检查权限范围、重复部署、邀请和暂停流程。真实计费项目的验收以上方两端测试为准。
+
+## 可选的实时消息提醒
+
+在独立、未关联结算的 Firebase Spark 项目中准备一个专用 Realtime Database。数据库只存每台已登记设备的随机标记。安卓、Mac 和 Windows 使用同一个服务，无需配置 Firebase 客户端 SDK。自建服务未启用时继续定时收件。
+
+1. 确认项目未关联结算，选用一个空的专用数据库。将 [signals.rules.json](deploy/signals.rules.json) 用作规则。请勿把这份规则覆盖到其他应用的数据库。匿名客户端只能读取已存在且符合格式的单个通道。读取上级目录、未知通道和客户端写入都应被拒绝。
+2. 创建单独的服务账号。给它在这个专用项目中的 `firebasedatabase.instances.get` 和 `firebasedatabase.instances.update` 权限。允许 Cloud Run 运行身份仅对该服务账号使用 `iam.serviceAccounts.getAccessToken`。开启 IAM Credentials API。不要创建或上传私钥。
+3. 给 Cloud Run 的现有服务增加 `DCHAT_SIGNAL_ORIGIN` 和 `DCHAT_SIGNAL_WRITER`。前者为专用数据库的 HTTPS 根地址，末尾无斜杠，后者为第 2 步的服务账号邮箱。使用 `--update-env-vars` 保留已有设置。需要启动校验时，可将 `DCHAT_SIGNAL_CHECK_UNTIL` 设为未来几分钟内的 Unix 毫秒时间戳，期间启动的实例会验证临时随机通道的写入与读取并尝试清理。校验不通过时该实例不会接收流量。超过该时间自动停止检查。
+4. 使用三台测试设备分别验证列表收件、群消息和重连。不要将通道地址写到日志或公开仓库。要停用可从服务中移除上述三个变量，待客户端目录刷新后撤销写入授权。
+
+[Firebase 免费方案](https://firebase.google.com/pricing)有并发连接和下载额度限制，达到上限后实时通知可能中断。消息仍由原信箱收取，Cloud Run 和 Firestore 继续受各自的结算与配额约束。

@@ -226,6 +226,23 @@ async function run() {
     bob.peer = second.device
     bob.devices = [second.device, secondLaptop.device]
     contacts.groups = []
+    contacts.signal = 'https://test-only.asia-southeast1.firebasedatabase.app/signals/' + '2'.repeat(64) + '.json'
+    await page.addInitScript(() => {
+      window.addEventListener('load', () => {
+        // Exercise the same Android message channel as a real WebView. No
+        // system service, Google credentials or live subscription is involved.
+        const { port1, port2 } = new MessageChannel()
+        window.signalCommands = []
+        window.eventMarker = value => port1.postMessage(value)
+        let enabled = false
+        port1.onmessage = ({ data }) => {
+          window.signalCommands.push(data)
+          if (data === 'on' || data === 'off') enabled = data === 'on'
+          if (data !== 'fetched') port1.postMessage('state:live:' + (enabled ? 'on' : 'off'))
+        }
+        window.postMessage('deepchat-alerts-v1', location.origin, [port2])
+      })
+    })
     const send = (from, route, text) => {
       const packet = from.seal(phone.device, phone, text, Date.now(), route.group)
       inbox.push({ receipt: newId(), peer: from.device, ...route, ...packet })
@@ -242,6 +259,11 @@ async function run() {
       await panel.locator('.fc-tabs .fc-badge').first().getByText(new RegExp('^' + n + '$')).waitFor()
     }
     await counts(3)
+    await page.waitForFunction(() => window.signalCommands?.some(c => c.startsWith('bind:https:')))
+    assert.deepEqual(await page.evaluate(() => window.signalCommands.filter(c => c.startsWith('bind:'))),
+      ['bind:' + contacts.signal])
+    assert(!(await stored()).includes(contacts.signal))
+    assert(!(await panel.innerText()).includes(contacts.signal))
     await panel.getByText('已跳过 1 条过期或无法验证的消息。').waitFor()
     assert.equal(await threads.locator('.fc-badge').count(), 2)
     assert.deepEqual(calls.map(x => x.pathname), ['/v1/directory', '/v1/inbox', '/v1/inbox_ack'])
@@ -255,9 +277,11 @@ async function run() {
     await panel.locator('.fc-shortcut').getByText('1', { exact: true }).waitFor()
     assert.doesNotMatch(await panel.innerText(), /刚到/)
     send(secondLaptop, { link: bob.id }, '在楼下')
-    await button('立即收取').click()
+    const beforeWake = calls.filter(x => x.pathname === '/v1/inbox').length
+    await page.evaluate(() => { for (let n = 0; n < 8; n++) window.eventMarker('wake') })
     await panel.locator('.fc-shortcut').getByText('2', { exact: true }).click()
     await counts(2)
+    assert.equal(calls.filter(x => x.pathname === '/v1/inbox').length, beforeWake + 1)
     await threads.getByText(bob.name).click()
     await heading(bob.name).waitFor()
     await panel.getByText('在楼下').waitFor()
@@ -324,13 +348,26 @@ async function run() {
     assert(!calls.some(x => x.pathname === '/v1/poll'))
     await button('好友').click()
     await button('我的设备').waitFor()
+    await button('开启后台提醒').click()
+    await button('关闭后台提醒').waitFor()
     await fits()
+    if (process.env.DEEPCHAT_UI_PREVIEW_DIR) {
+      await page.screenshot({ path: path.join(process.env.DEEPCHAT_UI_PREVIEW_DIR, 'android-alerts.png') })
+    }
+    await button('关闭后台提醒').click()
+    await button('开启后台提醒').waitFor()
+    await page.evaluate(() => window.eventMarker('blocked'))
+    await button('去设置后台提醒').click()
+    await page.waitForFunction(() => window.signalCommands.includes('settings'))
+    assert(await page.evaluate(() => window.signalCommands.every(c => c.startsWith('bind:') ||
+      ['fetched', 'settings', 'on', 'off'].includes(c))))
     await page.evaluate(() => localStorage.removeItem('deepchat-friend-mailbox-v1'))
     calls.length = 0
     await page.reload()
     await page.locator('#home').waitFor()
     assert.equal(await panel.isVisible(), false)
     assert.deepEqual(calls, [])
+    await page.waitForFunction(() => window.signalCommands?.includes('bind:'))
     paired = false
     assets = generic
     await page.reload()
@@ -346,7 +383,7 @@ async function run() {
     await button('服务设置').click()
     assert.equal(await panel.locator('input[type=url]').inputValue(), custom)
     assert.deepEqual(errors, [])
-    console.log('Offline Android login, contacts, groups, conversation list and unread checks passed')
+    console.log('Offline Android login, contacts, groups, conversation list, signal wake and unread checks passed')
   } finally {
     await browser?.close()
     fs.rmSync(root, { force: true, recursive: true })

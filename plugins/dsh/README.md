@@ -4,12 +4,12 @@
 
 ## 从旧版升级
 
-v0.6.1 修复了桌面端误报「请在本机桌面版 DSH 中打开」和内嵌页无法显示的问题。v0.8.0 包含这两项修复。先保存需要的消息，按下方[退出和卸载](#退出和卸载)停止旧服务并移除旧插件，保留 `.dchat-lite` 身份目录，再安装新版。若同机也装了 Codex 或 WorkBuddy 私聊插件，请[一并升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/INSTALL.md#从-dchat-lite-升级)，以免旧版共享程序先启动。重启 DSH 后，从侧栏打开 DeepChat 即可检查好友面板。
+v0.6.1 修复了桌面端误报「请在本机桌面版 DSH 中打开」和内嵌页无法显示的问题。v0.9.0 包含这两项修复。先保存需要的消息，按下方[退出和卸载](#退出和卸载)停止旧服务并移除旧插件，保留 `.dchat-lite` 身份目录，再安装新版。若同机也装了 Codex 或 WorkBuddy 私聊插件，请[一并升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/INSTALL.md#从-dchat-lite-升级)，以免旧版共享程序先启动。重启 DSH 后，从侧栏打开 DeepChat 即可检查好友面板。
 
 ## 从 ZIP 安装
 
 1. 先启动一次桌面版 DeepSeek Harness 初始化配置，然后完全退出。
-2. 在 [GitHub Releases v0.8.0](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.8.0) 下载与系统匹配的 `DeepChat-DSH-Mac-arm64.zip` 或 `DeepChat-DSH-Windows-x64.zip`。先核对[校验清单](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/SHA256SUMS)，再把整个 ZIP 解压至固定位置，并保留解压目录。
+2. 在 [GitHub Releases v0.9.0](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.9.0) 下载与系统匹配的 `DeepChat-DSH-Mac-arm64.zip` 或 `DeepChat-DSH-Windows-x64.zip`。先核对[校验清单](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/SHA256SUMS)，再把整个 ZIP 解压至固定位置，并保留解压目录。
 3. Apple 芯片 Mac 运行 `Install.command`，Windows x64 运行 `Install-Windows.cmd`（需可用的 DSH CLI）。插件安装脚本只使用解压后的本地文件。重启 DSH，在左侧导航选择 **DeepChat**。
 4. 首次打开就可以用邮箱注册。若只想使用设备码，关闭登录面板后再直接配对。若内嵌页受限，可点「在浏览器打开」。
 
@@ -23,7 +23,7 @@ DeepChat 沿用 DChat Lite 的插件标识和设备配对，与更早的 DChat �
 
 旧版服务可在「更多选项」中选择邮件链接。未开通邮箱的邀请制信箱可选「仅用邀请注册单设备账号」。不要将邀请、验证码、链接或私信交给 AI。
 
-已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/USAGE.md)
+已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/USAGE.md)
 
 同一台设备上的适配客户端会共用本地服务。关闭面板不会停止服务。共享电脑的其他进程、浏览器操作工具及屏幕共享可能看到私聊，请留意端侧权限。
 
