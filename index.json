@@ -4,10 +4,10 @@
   "plugins": [
     {
       "name": "dsh-plugin-dchat-lite",
-      "title": "DeepChat · 好友私聊",
+      "title": "DeepChat · 消息与好友",
       "description": {
-        "zh": "在 DSH 侧边栏与使用 DSH、Codex 或 WorkBuddy 的好友文字私聊。默认 P2P，自建信箱支持私人邮箱登录、多设备同步好友。支持本机加密待发及已配对手机的 DSH 余额查询。支持 macOS arm64 和 Windows x64。",
-        "en": "Chat one-to-one in the DSH sidebar with a friend using DSH, Codex or WorkBuddy. P2P with an encrypted local queue. Add friends and sign in on multiple devices with private email profiles on a self-hosted mailbox. Supports macOS arm64 and Windows x64."
+        "zh": "在 DSH 侧边栏用邮箱验证码登录，首次登录自动注册。添加好友后可与使用 DSH、Codex 或 WorkBuddy 的好友分别聊天，多台设备共享好友列表。支持免注册直接配对、本机加密待发和已配对手机的 DSH 余额查询。适用于 macOS arm64 和 Windows x64。",
+        "en": "Sign in by email code in the DSH sidebar. First-time users are registered automatically. Add friends, sync your contacts across devices and chat individually with DSH, Codex or WorkBuddy users. Direct pairing and an encrypted outbox are also available. Supports macOS arm64 and Windows x64."
       },
       "author": "Brickkkkkk",
       "homepage": "https://github.com/Brickkkkkk/DeepChat",
@@ -20,9 +20,9 @@
           "DChat Lite",
           "dchat-lite",
           "离线发送",
-          "双人私聊",
+          "邮箱登录",
           "好友",
-          "邀请注册",
+          "邮箱注册",
           "friends",
           "私聊",
           "聊天",
@@ -39,12 +39,12 @@
       },
       "versions": [
         {
-          "version": "0.7.0",
-          "publishTimestamp": 1797997863,
+          "version": "0.7.1",
+          "publishTimestamp": 1798007503,
           "source": {
             "type": "git",
             "url": "https://github.com/Brickkkkkk/DeepChat",
-            "commit": "84ff41594e095892b98e0160633f3270d68a174a"
+            "commit": "7a1d33361849ca63498f923ad4f79f67e2881e13"
           }
         }
       ]
