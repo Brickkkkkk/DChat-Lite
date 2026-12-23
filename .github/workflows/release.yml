@@ -22,16 +22,17 @@ jobs:
       - id: source
         run: |
           set -euo pipefail
-          if test -f DeepChat-v0.6.0-source.zip; then
-            echo '718076024a22e055668386c95087cfc56807248d2285dd841cec661d5881d6fb  DeepChat-v0.6.0-source.zip' | sha256sum -c -
-            unzip -oq DeepChat-v0.6.0-source.zip
-            git rm DeepChat-v0.6.0-source.zip
+          if test -f DeepChat-v0.6.1-source.zip; then
+            echo '8643aebbcff12802fc9160145df9fce87af188f245e1593704448fb069b0a320  DeepChat-v0.6.1-source.zip' | sha256sum -c -
+            unzip -oq DeepChat-v0.6.1-source.zip
+            git rm DeepChat-v0.6.1-source.zip
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git add -A
-            git commit -m 'Add private email sign-in, shared contacts, Android chat and device revocation'
+            git commit -m 'Support DSH desktop owner requests and embed the local chat panel'
             git push origin HEAD:main
           fi
+          node -e "if (require('./package.json').version !== '0.6.1') process.exit(1)"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   native:
@@ -146,14 +147,20 @@ jobs:
           chmod 644 bin/dchat-lite.exe
           python3 tools/package.py bin/dchat-lite bin/dchat-lite.exe
           (cd release && sha256sum -c SHA256SUMS)
-          # Maintainer attaches the signed Android package after publication.
+      - name: Verify and reuse the unchanged signed Android package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.6.0 --pattern DeepChat-Android-0.6.0.apk --dir release
           echo '074b5f5eb68ddff4ea76d4ee1fc0fb26ee5f42bc7529a9af17ea4b0b8c7baff2  DeepChat-Android-0.6.0.apk' >> release/SHA256SUMS
+          (cd release && sha256sum -c SHA256SUMS)
       - name: Publish the installable Git package, plugin index and release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=v0.6.0
+          tag=v0.6.1
           if git ls-remote --exit-code --tags origin refs/tags/$tag; then
             echo 'Existing release tag left untouched.' >&2
             exit 1
@@ -168,4 +175,4 @@ jobs:
           git tag "$tag"
           git push --atomic origin HEAD:main "refs/tags/$tag"
           gh release create "$tag" --verify-tag --title "DeepChat $tag" \
-            --notes-file RELEASE.md release/*.zip release/SHA256SUMS
+            --notes-file RELEASE.md release/*.zip release/DeepChat-Android-0.6.0.apk release/SHA256SUMS
