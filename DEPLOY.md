@@ -42,6 +42,8 @@ bash deploy/cloud.sh deploy "$PROJECT_ID"
 
 ### 邮箱验证码
 
+**部署提示**　v0.7.0 标签下的发件脚本含有 Google 编辑器不接受的数字分隔符。请使用下面链接中的修正版。已安装的客户端无需更新。
+
 首次部署或从 v0.6.x 更新时，先用下面的命令准备同一个信箱。此命令会切到私人模式。已经开放注册的服务日常升级请直接执行上方普通部署，保留现有模式。原来的签发密钥和邮箱决定账号标识，保持不变才能沿用已有好友。首次切换到私人模式会停止旧邀请和未绑定邮箱的设备访问。先收完消息，保存本机身份。
 
 ```sh
@@ -50,7 +52,7 @@ DCHAT_PRIVATE_MODE=1 bash deploy/cloud.sh deploy "$PROJECT_ID" asia-northeast1
 
 发信组件是可选的 [Google Apps Script 网络应用](https://developers.google.com/apps-script/guides/web)。它使用 [MailApp 发信权限](https://developers.google.com/apps-script/reference/mail/mail-app)，接触收件地址和一次性数字，不读取收件箱，也不接收聊天内容。发件账号的地址可能对收件人可见。
 
-1. 用发件账号在 [Apps Script](https://script.google.com/) 新建独立项目。将 [Code.gs](deploy/google-mail/Code.gs) 放入脚本，打开项目设置中的清单显示选项，使用 [appsscript.json](deploy/google-mail/appsscript.json) 作为清单。只保留该脚本和清单，项目仅所有者可编辑。
+1. 用发件账号在 [Apps Script](https://script.google.com/) 新建独立项目。将 [Code.gs](https://github.com/Brickkkkkk/DeepChat/blob/388ffa5ba58300c8078dc579657f27620d354100/deploy/google-mail/Code.gs) 放入脚本，打开项目设置中的清单显示选项，使用 [appsscript.json](deploy/google-mail/appsscript.json) 作为清单。只保留该脚本和清单，项目仅所有者可编辑。
 2. 运行一次 `setup`，核对仅申请发信权限。不发测试邮件。在项目设置的脚本属性中查看 `DEEPCHAT_KEY`。此密钥不能放进源码或聊天记录。
 3. 部署为网络应用，以所有者身份运行，允许任何人访问。入口可从公网访问，脚本校验签名、时间和一次性编号后才能发固定模板。若账号禁止匿名访问，请勿直接取消校验。记下部署 ID，勿使用项目 ID、脚本 ID 或整条网址。
 4. 在管理员终端选择下面的一种模式。首次配置按提示输入部署 ID 和脚本属性中的密钥。输入不回显，脚本不会发送测试邮件。两种模式都要求通过图形码和邮箱验证码，均禁用旧邀请注册和邮件链接。
