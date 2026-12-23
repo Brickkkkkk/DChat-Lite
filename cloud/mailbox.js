@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Failure, inviteKey, validate } from './protocol.js'
-import { detach, enroll, legacy, login, owner, pair, profiles, recent, setName, users } from './accounts.js'
+import { capacity, detach, enroll, legacy, login, owner, pair, profiles, recent, setName, users } from './accounts.js'
 
 const DAY = 86_400_000
 const MEMBERS = 'dchat_control/members'
@@ -66,6 +66,11 @@ function request(roster, people, self, code, now) {
   const key = pair(people.get(self).profile.epoch, user.profile.epoch)
   const existing = roster.links?.[key]
   if (existing) return new Failure(409, existing.accepted ? 'already_friends' : 'request_pending')
+  // Desktop readers require fewer than 40 total contacts and requests.
+  // Count both ends before inserting. Accepting an existing request adds no edge.
+  const full = epoch => Object.keys(roster.links ?? {}).filter(k => k.split('_').includes(epoch)).length >= 38
+  if (full(people.get(self).profile.epoch)) return new Failure(429, 'request_limit')
+  if (full(user.profile.epoch)) return new Failure(404, 'request_unavailable')
   const pending = Object.entries(roster.links ?? {}).filter(([, link]) => !link.accepted)
   if (pending.filter(([, link]) => link.from === self).length >= MAX_PENDING)
     return new Failure(429, 'request_limit')
@@ -153,7 +158,7 @@ async function apply(tx, action, signed, body, roster, now, auth, verified) {
   if (roster.paused === true) throw new Failure(503, 'paused')
   if (action === 'enroll' || action === 'email_login') {
     if (action === 'enroll') await enroll(tx, roster, device, body, now)
-    else await login(tx, roster, device, body, verified, now)
+    else await login(tx, roster, device, body, verified, now, capacity(auth.publicTrial))
     prune(roster, now)
     tx.set(MEMBERS, roster)
     if (action === 'enroll' && body.name === undefined) return {}
@@ -218,6 +223,7 @@ export async function createMailbox(store, secret, clock = Date.now, auth = null
   const acquire = requestBudget(store)
   // Bound pre-authentication database work separately from active chat sessions.
   const loginBudget = requestBudget(store, 'dchat_control/openLoginRequests', 600, 10)
+  const verifyBudget = requestBudget(store, 'dchat_control/openCodeVerifications', 200, 5)
   const replay = new Map()
   let minute
   const calls = new Map()
@@ -259,7 +265,10 @@ export async function createMailbox(store, secret, clock = Date.now, auth = null
     // Only a verified opaque account and one-time grant enter the transaction.
     let verified
     if (email) {
-      if (auth.mode === 'open') await loginBudget(now)
+      if (auth.mode === 'open') {
+        const budget = auth.publicTrial && action === 'email_login' ? verifyBudget : loginBudget
+        await budget(now)
+      }
       const result = await auth.preflight(action, body, device, now, nonce)
       if (action !== 'email_login') return result
       if (!/^[0-9a-f]{64}$/.test(result?.account) || !/^[0-9a-f]{32}$/.test(result?.grant)

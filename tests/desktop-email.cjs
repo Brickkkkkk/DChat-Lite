@@ -49,11 +49,18 @@ async function test() {
           if (action === 'email_login' || action === 'cancel_login') {
             if (action === 'email_login') {
               if (body.code === '222222') return route.fulfill({ status: 400, json: { error: '验证码有误' } })
-              directory.me = { name: 'DeepChat', code: '000000' }
+              directory.me = { name: '小蓝', code: '0123456789abcdef' }
               directory.devices = [state.me]
               state.cloud.url = url
             }
             Object.assign(directory, { emailPending: false, emailMethod: null, emailUrl: null, emailSession: null })
+            return route.fulfill({ json: {} })
+          }
+          if (action === 'refresh') return route.fulfill({ json: {} })
+          if (action === 'open') {
+            state.peer = body.peer
+            state.messages = []
+            directory.active = body.peer
             return route.fulfill({ json: {} })
           }
         }
@@ -137,7 +144,15 @@ async function test() {
       field.dispatchEvent(new ClipboardEvent('paste', { clipboardData }))
     })
     await click('finishLogin')
+    await visible('homeBook')
+    await visible('homeEmpty')
+    assert.equal(await page.textContent('#homeTitle'), '我的好友 · 0')
+    assert.equal(await page.isVisible('#pairForm'), false)
+    await capture('no-friends')
+    await click('homeAdd')
     await visible('addressBook')
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'codeEntry')
+    await click('hideContacts')
     assert.deepEqual(actions.at(-1), { action: 'email_login', body: { session: String(session), code: '001003' } })
     assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0])
     // Existing single-device account binds the current service, with the link method only by explicit choice.
@@ -156,7 +171,7 @@ async function test() {
     const link = 'https://demo.firebaseapp.com/__/auth/action?example'
     await fill('loginLink', link)
     await click('finishLogin')
-    await visible('addressBook')
+    await visible('homeBook')
     assert.deepEqual(actions.at(-1), { action: 'email_login', body: { session: String(session), link, name: '' } })
     // A service invitation is previewed first. The image request never includes the invitation.
     directory.me = null
@@ -187,6 +202,75 @@ async function test() {
     await visible('ticket')
     assert.equal(await page.inputValue('#ticket'), '')
     assert.equal(actions.at(-1).action, 'cancel_login')
+    // Managed installs go straight to email, including on a small desktop panel.
+    directory.defaultService = url
+    actions.length = 0
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.setViewportSize({ width: 360, height: 610 })
+    await page.reload()
+    await visible('captchaImage')
+    assert.deepEqual(actions, [{ action: 'email_captcha', body: { url } }])
+    assert.equal(await page.textContent('#contactsTitle'), '邮箱登录 / 注册')
+    assert.equal(await page.isVisible('#email'), true)
+    assert.equal(await page.isVisible('#serviceUrl'), false)
+    assert.equal(await page.isVisible('#ticket'), false)
+    assert.doesNotMatch(await page.innerText('#contacts'), /服务地址|邀请|run\.app/)
+    assert.equal(await page.textContent('#connection'), '消息与好友')
+    await capture('preset')
+    await page.click('#otherMethods summary')
+    await click('customService')
+    await visible('serviceUrl')
+    assert.equal(await page.isVisible('#email'), false)
+    await click('defaultLogin')
+    await visible('captchaImage')
+    await fill('email', email)
+    await send()
+    assert.doesNotMatch(await page.innerText('#contacts'), /服务地址|好友服务|run\.app/)
+    await capture('preset-code')
+    await click('cancelLogin')
+    await visible('captchaImage')
+    await fill('email', email)
+    await send()
+    await fill('emailCode', '301234')
+    await click('finishLogin')
+    await visible('homeBook')
+    assert.deepEqual(actions.at(-1), { action: 'email_login', body: { session: String(session), code: '301234' } })
+    // A stored service wins, even if a different one came bundled in a later update.
+    directory.devices = []
+    directory.defaultService = 'https://other.run.app'
+    await page.reload()
+    await click('getStarted')
+    await click('accountDevices')
+    await visible('captchaImage')
+    assert.deepEqual(actions.at(-1), { action: 'email_captcha', body: { url } })
+    assert.equal(await page.textContent('#serviceHost'), 'demo.run.app')
+    directory.devices = [state.me]
+    const friend = (name, c, devices = [c.repeat(64)]) => ({ name, id: c.repeat(32), peer: c.repeat(64), devices })
+    directory.friends = [friend('小禾', 'a'), friend('小林', 'b', ['b'.repeat(64), 'c'.repeat(64)]), friend('阿青', 'd', [])]
+    directory.incoming = [friend('小满', 'e')]
+    await page.reload()
+    await visible('homeList')
+    assert.equal(await page.locator('#homeList li').count(), 3)
+    assert.equal(await page.locator('#homeList button').count(), 2)
+    assert.equal(await page.textContent('#homeTitle'), '我的好友 · 3')
+    await capture('friends')
+    await click('homeRequests')
+    await visible('incoming')
+    await click('hideContacts')
+    await page.locator('#homeList button').nth(1).click()
+    await visible('deviceList')
+    assert.equal(await page.locator('#deviceList li').count(), 2)
+    await click('hideContacts')
+    await page.locator('#homeList button').first().click()
+    await visible('chat')
+    assert.deepEqual(actions.at(-1), { action: 'open', body: { peer: 'a'.repeat(64), id: 'a'.repeat(32) } })
+    await click('friends')
+    await visible('connections')
+    assert.equal(await page.locator('#connections li').count(), 3)
+    await page.locator('#connections button.person').nth(1).click()
+    await page.locator('#deviceList button').nth(1).click()
+    await page.waitForSelector('#contacts', {state:'hidden'})
+    assert.deepEqual(actions.at(-1), { action: 'open', body: { peer: 'c'.repeat(64), id: 'b'.repeat(32) } })
     assert.deepEqual(errors, [])
     console.log('Desktop email login passed (offline browser, simulated API).')
   } finally {

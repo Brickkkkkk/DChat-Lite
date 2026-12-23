@@ -57,7 +57,7 @@
     </header>
 
     <section id="startup" class="center">
-      <p id="startupText">正在准备私聊…</p>
+      <p id="startupText">正在打开 DeepChat…</p>
       <button type="button" id="retry" class="link" hidden>重新连接</button>
     </section>
 
@@ -68,6 +68,28 @@
           <span><strong id="accountTitle">注册或登录</strong><small id="accountHint">添加好友，在多台设备间同步联系人</small></span>
           <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
         </button>
+        <section id="homeBook" aria-labelledby="homeTitle" hidden>
+          <div class="line">
+            <h2 id="homeTitle">我的好友</h2>
+            <button type="button" class="icon" id="homeRefresh" title="刷新好友" aria-label="刷新好友"><svg aria-hidden="true"><use href="#cycle"/></svg></button>
+            <button type="button" class="primary" id="homeAdd">添加好友</button>
+          </div>
+          <div class="line" id="homeShare">
+            <span>我的好友码</span>
+            <output id="homeCode" tabindex="0" aria-label="我的好友码"></output>
+            <button type="button" class="link" data-copy="homeCode">复制</button>
+          </div>
+          <p id="homeError" class="error" role="alert" hidden></p>
+          <p id="homeStatus" role="status" hidden></p>
+          <button type="button" class="action" id="homeRequests" hidden></button>
+          <ul id="homeList" aria-label="好友列表"></ul>
+          <div id="homeEmpty">
+            <svg aria-hidden="true"><use href="#people"/></svg>
+            <h3>还没有好友</h3>
+            <p>把你的好友码发给对方，或点「添加好友」输入对方的好友码。申请通过后就能聊天。</p>
+          </div>
+        </section>
+        <button id="togglePair" aria-controls="pairForm" aria-expanded="false" type="button" class="action link" hidden>使用设备码直接配对</button>
         <form id="pairForm" autocomplete="off">
           <h2>直接配对 <small>免注册</small></h2>
           <p class="intro">把你的码发给对方，再填入对方的码。双方都确认后就能聊天。</p>
@@ -207,7 +229,7 @@
             </button>
           </div>
         </div>
-        <div class="line serviceInfo">
+        <div class="line serviceInfo" id="serviceInfo">
           <span>好友服务 <bdi id="serviceHost"></bdi></span>
           <button type="button" class="link" id="changeService">更换</button>
         </div>
@@ -219,10 +241,12 @@
       <p id="profilePrivacy">好友码无法公开搜索。申请双方和好友可见昵称，信箱管理员可见昵称、设备码和好友关系。</p>
       <button id="saveProfile" class="primary" type="submit">注册并加入信箱</button>
       <details id="otherMethods" hidden>
-        <summary>更多登录方式</summary>
+        <summary>更多选项</summary>
+        <button id="customService" class="action link" type="button" hidden>使用自建服务</button>
         <button id="switchMethod" class="action link" type="button">使用邮件链接（旧版服务）</button>
         <button id="chooseInvite" class="action link" type="button" hidden>仅用邀请注册单设备账号</button>
       </details>
+      <button id="defaultLogin" class="action link" type="button" hidden>返回邮箱登录</button>
       <button id="bindEmail" class="action link" type="button" hidden>用邮箱在多台设备登录</button>
       <button id="cancelEdit" class="action" type="button" hidden>返回</button>
     </form>
@@ -247,7 +271,7 @@
         </div>
         <p>请核对下方服务地址。未收到邮件时，请检查垃圾邮件或取消后重试。</p>
       </div>
-      <div class="serviceInfo">好友服务 <bdi id="loginHost"></bdi></div>
+      <div class="serviceInfo" id="loginService">好友服务 <bdi id="loginHost"></bdi></div>
       <button type="submit" class="primary" id="finishLogin">确认登录</button>
       <div class="line">
         <button type="button" class="link" id="cancelLogin">更换邮箱</button>

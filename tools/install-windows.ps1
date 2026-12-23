@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) {
     throw 'This installer requires 64-bit Windows.'
 }
-$version = 'v0.7.0'
+$version = 'v0.7.1'
 $isDSH = $Target -eq 'DSH'
 if ($isDSH) { $Target = 'DSH' } else { $Target = 'WorkBuddy' }
 $name = "DeepChat-$Target-Windows-x64"

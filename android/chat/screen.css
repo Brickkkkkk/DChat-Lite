@@ -54,9 +54,20 @@
 #friendPanel .fc-otp::placeholder { font-size: 16px; letter-spacing: normal; }
 #friendPanel code { display: block; overflow-wrap: anywhere; user-select: all; font-size: 12px; }
 #friendPanel .fc-code { background: var(--soft); padding: 12px; border-radius: 11px; margin: 13px 0; }
-#friendPanel .fc-card { padding: 6px 14px; border-radius: 16px; background: var(--tint); }
+#friendPanel .fc-card { padding: 3px 14px 12px; border-radius: 16px; background: var(--tint); }
 #friendPanel .fc-card bdi { font-size: 17px; }
 #friendPanel .fc-card code { font-size: 15px; font-weight: 600; }
+#friendPanel .fc-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-block: 14px 18px;
+}
+#friendPanel .fc-neutral { background: var(--soft); font-weight: 550; }
+#friendPanel .fc-empty { text-align: center; padding: 24px 12px; border-top: 1px solid var(--line); }
+#friendPanel .fc-empty p { margin: 7px auto 0; max-width: 18em; line-height: 1.7; }
+#friendPanel .fc-people { list-style: none; padding: 0; margin: 0; }
+#friendPanel .fc-person small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #friendPanel .row { gap: 8px; }
 #friendPanel .row > button:not(.fc-person) { flex: none; }
 #friendPanel .fc-inline { align-items: flex-end; margin-top: 18px; }

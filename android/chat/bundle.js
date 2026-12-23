@@ -2,7 +2,12 @@ import { build } from 'esbuild'
 import { readFile, writeFile, copyFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
+import { mailboxAddress } from './session.js'
 
+// A distributor may select one public endpoint. Never include the rest of
+// the build environment, a user's session, or a pre-authorized invitation.
+const preset = process.env.DEEPCHAT_DEFAULT_SERVICE || ''
+const service = preset ? mailboxAddress(preset) : ''
 const root = fileURLToPath(new URL('.', import.meta.url))
 const out = process.argv[2]
 const target = join(out, 'index.html')
@@ -19,6 +24,7 @@ const notices = await Promise.all(['curves', 'hashes', 'ciphers'].map(async name
 await build({
   absWorkingDir: root, entryPoints: ['screen.js'], outfile: join(out, 'friends.js'),
   bundle: true, format: 'esm', platform: 'browser', target: 'chrome93',
+  define: { __DEEPCHAT_DEFAULT_SERVICE__: JSON.stringify(service) },
   minify: true, sourcemap: false, legalComments: 'inline',
   banner: { js: '/*!\n' + notices.join('\n') + '\n*/' }
 })

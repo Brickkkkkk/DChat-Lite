@@ -2,13 +2,23 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { deviceIdentity } from './messages.js'
-import { createSession, post } from './session.js'
+import { createSession, mailboxAddress, post } from './session.js'
 import { memoryStore } from '../../cloud/tests/memory.js'
 import { emailAuth, emailId } from '../../cloud/email.js'
 import { createMailbox } from '../../cloud/mailbox.js'
 import { captchaImage } from '../../cloud/captcha.js'
 
 const url = 'https://test-only.run.app'
+
+test('bundled and manually selected services use only a Cloud Run HTTPS origin', () => {
+  assert.equal(mailboxAddress(url + '/'), url)
+  assert.equal(mailboxAddress('https://example-123.asia-northeast1.run.app'), 'https://example-123.asia-northeast1.run.app')
+  for (const invalid of ['', 'http://test-only.run.app', 'https://run.app', 'https://-bad.run.app',
+    'https://creds@example.run.app', 'https://example.run.app:443', 'https://example.run.app.example.org',
+    url + '/v1', url + '//', url + '?token=foo', url + '#fragment', url + '\\other.run.app']) {
+    assert.throws(() => mailboxAddress(invalid))
+  }
+})
 
 async function fixture(method = 'link') {
   const store = memoryStore()
@@ -206,6 +216,20 @@ test('a used puzzle cannot be replayed and a locked code cannot be retried', asy
   await assert.rejects(app.login('', '000000'), { code: 'code_locked' })
   await assert.rejects(app.login('', '001234'), { code: 'email_expired' })
   assert.equal(calls.length, 5)
+})
+
+test('a missing contact list fails login without saving a false empty account', async () => {
+  const { app, storage } = codePhone({
+    email_login: () => ({
+      me: { peer: app.device, name: '测试', code: 'a'.repeat(16) },
+      devices: [app.device], incoming: [], outgoing: []
+    })
+  })
+  await app.captcha(url)
+  await app.startCode(url, email, '0123')
+  await assert.rejects(app.login('', '001234'), { code: 'bad_response' })
+  assert.equal(app.url, '')
+  assert.equal(storage.size, 0)
 })
 
 test('a malformed captcha, cancellation or unexpected legacy response does not start a login', async () => {

@@ -3,6 +3,7 @@
 // Never log a request, provider error body, email address, link or ID token.
 import { createHmac, randomBytes } from 'node:crypto'
 import { numericChecks } from './codes.js'
+import { capacity } from './accounts.js'
 import { codeSender } from './mailer.js'
 import { Failure, invitation, inviteKey } from './protocol.js'
 
@@ -74,6 +75,8 @@ export function emailAuth(store, env, provider = firebase, options = {}) {
   const api = env.DCHAT_FIREBASE_API_KEY
   const key = inviteKey(env.DCHAT_INVITE_KEY)
   const method = env.DCHAT_EMAIL_METHOD ?? 'link'
+  const publicTrial = mode === 'open' && env.DCHAT_PUBLIC_TRIAL === '1'
+  const limits = capacity(publicTrial)
   if (!['link', 'code'].includes(method)) throw new Error('Unsupported email method')
   if (mode === 'open' && method !== 'code') throw new Error('Open registration requires email codes')
   const codes = numericChecks(store, key, mode, options.digits)
@@ -111,7 +114,14 @@ export function emailAuth(store, env, provider = firebase, options = {}) {
         const sent = previous.filter(s => s.at > now - DAY)
         const own = sent.filter(s => s.account === account)
         if (nonce && own.some(s => s.nonce === nonce)) fail('replay', 409)
-        if (sent.length >= 5 || own.length >= 3 || own.some(s => s.at > now - 60_000)) fail('email_limit', 429)
+        if (sent.length >= limits.mail || own.length >= 3 || own.some(s => s.at > now - 60_000) ||
+            (publicTrial && sent.filter(s => s.device === device).length >= 5)) fail('email_limit', 429)
+        // Reject a full device pool before spending a delivery. Recheck atomically at login.
+        if (publicTrial && !roster?.devices?.[device]) {
+          if (Object.keys(roster?.devices ?? {}).length >= limits.devices) fail('device_limit', 409)
+          if ((roster?.admissions ?? []).filter(t => t > now - DAY).length >= limits.admissions)
+            fail('registration_limit', 429)
+        }
         if (ticket) {
           const path = 'dchat_expiring/invite_' + ticket.id
           if (await tx.get(path)) fail('invite_used', 409)
@@ -156,5 +166,5 @@ export function emailAuth(store, env, provider = firebase, options = {}) {
         user.disabled || user.email?.toLowerCase() !== email) fail('email_unverified')
     return { account, grant: challenge }
   }
-  return { mode, method, allowed, preflight }
+  return { mode, method, allowed, preflight, publicTrial }
 }

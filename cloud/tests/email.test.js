@@ -16,7 +16,7 @@ const android = 'https://appassets.androidplatform.net'
 // Use production validation and challenge handling. Only the three outgoing
 // provider requests are replaced. No external connections or credentials.
 async function fixture({ store = memoryStore(), mode = 'private', names = [alice, bob],
-  numeric = false, delivery, providerReply = (_, data) => data } = {}) {
+  numeric = false, trial = false, delivery, providerReply = (_, data) => data } = {}) {
   let now = Date.now()
   const clock = () => now
   const key = randomBytes(32)
@@ -52,6 +52,7 @@ async function fixture({ store = memoryStore(), mode = 'private', names = [alice
     return providerReply(method, { users: [identities.get(body.idToken)] })
   }
   if (numeric) env.DCHAT_EMAIL_METHOD = 'code'
+  if (trial) env.DCHAT_PUBLIC_TRIAL = '1'
   const codes = {
     digits: n => '012345'.slice(0, n),
     sendCode: delivery ?? (async (email, code) => sent.push({ email, code }))
@@ -80,7 +81,7 @@ async function fixture({ store = memoryStore(), mode = 'private', names = [alice
       dispatch('email_login', signed('email_login', { ...keys, email, challenge, link }))
     return { id, keys, signed, start, login }
   }
-  return { a: device(), b: device(), sent, calls, identities, store, clock, env,
+  return { a: device(), b: device(), device, sent, calls, identities, store, clock, env,
     invite, instance, dispatch, tick(ms) { now += ms } }
 }
 
@@ -455,4 +456,86 @@ test('open verification attempts have an independent daily budget shared across 
   f.tick(86400000)
   await other.image()
   assert.equal(f.store.inspect().get(path).used, 10)
+})
+
+test('public trial caps deliveries by installation and across replicas, with separate verification capacity', async () => {
+  const f = await fixture({ mode: 'open', numeric: true, trial: true, names: [] })
+  const first = numericClient(f)
+  const {challenge} = await first.start()
+  for (let i=1; i<5; i++) await first.start('n' + i + '@example.test')
+  await assert.rejects(first.start('n5@example.test'), /email_limit/)
+  const clients = await Promise.all(Array.from({length: 6}, async () => numericClient(f, f.device(), await f.instance())))
+  for (let i=5; i<30; i++) await clients[i % 6].start('n' + i + '@example.test')
+  await assert.rejects(numericClient(f, f.b).start(bob), /email_limit/)
+  assert.equal(f.sent.length, 30)
+  await f.store.transaction(async tx => tx.set('dchat_control/openLoginRequests',
+    { day: Math.floor(f.clock() / 86400000), used: 600 }))
+  const restarted = numericClient(f, f.a, await f.instance())
+  await assert.rejects(restarted.image(), /daily_limit/)
+  assert.equal((await restarted.finish(challenge)).me.peer, f.a.id)
+  f.tick(86400001)
+  await restarted.start()
+})
+
+test('public trial admits 15 new devices per rolling day, supports 80 accounts and keeps existing logins', async () => {
+  const f = await fixture({ mode: 'open', numeric: true, trial: true, names: [] })
+  const enter = async (a,email) => a.finish((await a.start(email)).challenge, '012345', email)
+  const first = numericClient(f)
+  await enter(first, alice)
+  for (let n=1; n<80; n++) {
+    const c = numericClient(f,f.device())
+    if (n % 15 === 0) {
+      const before = f.sent.length
+      await assert.rejects(c.start(bob), /registration_limit/)
+      assert.equal(f.sent.length, before)
+      f.tick(86400001)
+    }
+    await enter(c,'new' + n + '@example.test')
+  }
+  await assert.rejects(enter(numericClient(f, f.b), bob), /account_limit/)
+  assert.equal((await enter(first, alice)).me.peer, f.a.id)
+  assert.equal(Object.keys((await f.store.readMembers()).accounts).length, 80)
+  f.tick(86400001)
+  for (let i=0; i<40; i++) {
+    if (i && i % 15 === 0) f.tick(86400001)
+    await enter(numericClient(f, f.device()), 'new' + (i+1) + '@example.test')
+  }
+  assert.equal(Object.keys((await f.store.readMembers()).devices).length, 120)
+  await assert.rejects(numericClient(f, f.device()).start(alice), /device_limit/)
+  await enter(first, alice)
+})
+
+test('expanded limits are opt-in only for open registration', async () => {
+  for (const [mode, trial] of [['private',true], ['open',false]]) {
+    const f = await fixture({ numeric: true, mode, trial })
+    assert.equal(emailAuth(f.store,f.env).publicTrial, false)
+  }
+})
+
+test('an invitation cannot overflow either end of the public contact list', async () => {
+  const f = await fixture({ mode: 'open', numeric: true, trial: true, names: [] })
+  const a = numericClient(f)
+  const b = numericClient(f, f.b)
+  const one = await a.finish((await a.start()).challenge)
+  const two = await b.finish((await b.start(bob)).challenge, '012345', bob)
+  const path = 'dchat_control/members'
+  await f.store.transaction(async tx => {
+    const roster = await tx.get(path)
+    const owner = roster.devices[f.a.id].account
+    const epoch = roster.accounts[owner].epoch
+    roster.links = {}
+    for (let i=0; i<38; i++) {
+      const id = random(32)
+      const other = random(16)
+      roster.accounts[id] = { epoch: other, code: random(8), name: 'friend', peer: random(32) }
+      roster.links[[epoch, other].sort().join('_')] = {
+        from: '@' + owner, accepted: true, id: crypto.randomUUID()
+      }
+    }
+    tx.set(path, roster)
+  })
+  assert.equal((await a.call('directory', {})).friends.length, 38)
+  await assert.rejects(a.call('request', { code: two.me.code }), /request_limit/)
+  await assert.rejects(b.call('request', { code: one.me.code }), /request_unavailable/)
+  assert.equal((await b.call('directory', {})).outgoing.length, 0)
 })

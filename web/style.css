@@ -135,6 +135,7 @@ h1, #myName, .personName { max-width: 100%; overflow: hidden; text-overflow: ell
 }
 .line { display: flex; align-items: center; justify-content: space-between; }
 #setup { display: flex; flex-direction: column; padding: var(--pad); }
+body:has(#contacts[open]) .setupBody { visibility: hidden; }
 .setupBody {
   width: min(100%, 372px);
   margin: auto;
@@ -154,6 +155,24 @@ h1, #myName, .personName { max-width: 100%; overflow: hidden; text-overflow: ell
 #getStarted svg { flex: none; width: 24px; height: 24px; }
 #getStarted .right { width: 16px; height: 16px; transform: rotate(90deg); margin-left: auto; }
 #getStarted small { display: block; color: var(--dim); font-size: 12px; margin-top: 2px; }
+#setup.hasAccount .setupBody { margin-block: 0; }
+#getStarted > span { min-width: 0; overflow-wrap: anywhere; }
+#homeBook h2 { font-size: 17px; margin-right: auto; }
+#homeAdd { width: auto; min-height: 34px; padding: 0 12px; font-size: 13px; margin-left: 6px; }
+#homeShare { gap: 8px; margin: 10px 0; font-size: 12px; color: var(--dim); }
+#homeCode { font: 600 13px/1.4 var(--mono); overflow-wrap: anywhere; user-select: all; color: var(--ink); }
+#homeShare span, #homeShare button { flex: none; }
+#homeRequests { background: var(--tint); color: var(--accent); font-size: 13px; margin-bottom: 12px; }
+#homeStatus { overflow-wrap: anywhere; color: var(--dim); font-size: 13px; margin-bottom: 10px; }
+#homeList { padding: 0; margin: 0; list-style: none; }
+#homeList li { display: flex; border-bottom: 1px solid var(--edge); padding: 5px 3px; }
+#homeList button:hover { background: var(--tint); }
+#homeList .personName { overflow-wrap: anywhere; }
+#homeEmpty { padding: 22px 18px; text-align: center; background: var(--surface); border: 1px solid var(--edge); border-radius: 14px; }
+#homeEmpty svg { color: var(--accent); width: 30px; height: 30px; }
+#homeEmpty h3 { margin: 6px 0; font-size: 15px; }
+#homeEmpty p { color: var(--dim); font-size: 13px; }
+#togglePair { margin: 14px 0 8px; color: var(--dim); }
 #pairForm h2 { font-size: 18px; }
 #pairForm h2 small, #loginNamePane small { font-weight: 400; font-size: 12px; color: var(--dim); margin-left: 5px; }
 h2 { font-size: 21px; line-height: 1.35; font-weight: 650; }

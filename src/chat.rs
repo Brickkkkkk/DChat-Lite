@@ -128,6 +128,7 @@ pub fn private_file(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 pub struct Chat {
     dir: PathBuf,
+    default_service: String,
     secret: SecretKey,
     room: Mutex<Room>,
     wake: Notify,
@@ -161,6 +162,10 @@ impl Chat {
         let (snapshot, queue_error) = Room::restore(&dir, &secret, peer.as_ref());
         let messages = snapshot.pending.iter().map(Pending::display).collect();
         Ok(Arc::new(Self {
+            default_service: crate::mailbox::default_service(
+                &dir,
+                option_env!("DEEPCHAT_DEFAULT_SERVICE"),
+            ),
             dir,
             secret,
             wake: Notify::new(),
@@ -193,10 +198,16 @@ impl Chat {
         if known == Some(tag.as_str()) {
             return None;
         }
+        let mut directory = r.directory.view();
+        directory["defaultService"] = if r.cloud.mailbox.is_none() {
+            json!(self.default_service)
+        } else {
+            json!("")
+        };
         Some(json!({
             "me":code(&self.secret.public()),"peer":r.peer.as_ref().map(code),
             "pendingCount":r.snapshot.pending.len(),"queueError":r.queue_error.map(outbox::QueueError::message),
-            "cloud":r.cloud.view(),"directory":r.directory.view(),
+            "cloud":r.cloud.view(),"directory":directory,
             "online":r.live().is_some(),"messages":r.messages,"revision":tag
         }))
     }

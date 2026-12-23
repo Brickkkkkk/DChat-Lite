@@ -22,6 +22,54 @@ fn restart(chat: Shared) -> Result<Shared> {
     Chat::open(dir)
 }
 
+#[test]
+fn default_service_prefers_valid_local_config_and_rejects_unsafe_origins() -> Result<()> {
+    use crate::mailbox::default_service;
+    let (profile, _, _) = client();
+    let path = profile.0.join("default-service.txt");
+    let bundled = "https://bundled-123.run.app";
+    let local = "https://local-123.asia-northeast1.run.app";
+    assert_eq!(default_service(&profile.0, None), "");
+    assert_eq!(default_service(&profile.0, Some(bundled)), bundled);
+    fs::write(&path, format!("{local}\r\n"))?;
+    assert_eq!(default_service(&profile.0, Some(bundled)), local);
+    for bad in [
+        "https://local.run.app.evil.test",
+        "https://local.run.app/?token=1",
+        "http://127.0.0.1:4444",
+        "https://name@local.run.app",
+        "https://first.run.app\nhttps://second.run.app",
+    ] {
+        fs::write(&path, bad)?;
+        assert_eq!(default_service(&profile.0, Some(bad)), "");
+        assert_eq!(default_service(&profile.0, Some(bundled)), bundled);
+    }
+    Ok(())
+}
+
+#[test]
+fn default_service_suggests_login_without_enrolling_or_overriding_a_mailbox() -> Result<()> {
+    let (profile, chat, _) = client();
+    let path = profile.0.join("mailbox");
+    let default = "https://default-123.run.app";
+    let existing = "https://existing-123.run.app";
+    fs::write(
+        profile.0.join("default-service.txt"),
+        format!("{default}\n"),
+    )?;
+    let chat = restart(chat)?;
+    let view = chat.view();
+    assert_eq!(view["directory"]["defaultService"], default);
+    assert!(view["cloud"]["url"].is_null());
+    assert!(!path.exists());
+    fs::write(&path, existing)?;
+    let view = restart(chat)?.view();
+    assert_eq!(view["directory"]["defaultService"], "");
+    assert_eq!(view["cloud"]["url"], existing);
+    assert_eq!(fs::read_to_string(path)?, existing);
+    Ok(())
+}
+
 async fn link(a: &Chat, b: &Chat) -> Result<(Endpoint, Endpoint, Connection, Connection)> {
     let left = tests::bind(a).await;
     let right = tests::bind(b).await;

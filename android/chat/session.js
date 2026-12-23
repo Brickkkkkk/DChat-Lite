@@ -30,6 +30,11 @@ const validHost = url => typeof url === 'string' && url.length <= 260 &&
   /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+run\.app$/.test(url)
 const roomKey = 'deepchat-friend-mailbox-v1'
 
+export function savedMailbox(storage) {
+  const value = storage.getItem(roomKey)
+  return validHost(value) ? value : ''
+}
+
 export function mailboxAddress(raw) {
   const address = raw.trim().replace(/\/$/, '')
   if (!validHost(address)) throw new Error('请输入可信的 Cloud Run HTTPS 根地址。')
@@ -139,8 +144,7 @@ function validateDirectory(d, device) {
 
 export function createSession(identity, storage, transport = post) {
   const { device, box, keySig } = identity
-  let url = storage.getItem(roomKey) || ''
-  if (!validHost(url)) url = ''
+  let url = savedMailbox(storage)
   let login = null, puzzle = null, generation = 0, roster = null
   const received = new Set()
   const reset = () => {

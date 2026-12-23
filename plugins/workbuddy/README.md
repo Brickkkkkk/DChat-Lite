@@ -1,6 +1,6 @@
 # DeepChat · Windows WorkBuddy
 
-[下载 v0.7.0](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.0/DeepChat-WorkBuddy-Windows-x64.zip) · [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.0/SHA256SUMS) · [从旧版升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.7.0/INSTALL.md#从-dchat-lite-升级)
+[下载 v0.7.1](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.1/DeepChat-WorkBuddy-Windows-x64.zip) · [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.1/SHA256SUMS) · [从旧版升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.7.1/INSTALL.md#从-dchat-lite-升级)
 
 本包是含技能与 MCP 入口的本地插件市场。先将 `DeepChat-WorkBuddy-Windows-x64.zip` 完整解压到准备长期保留的目录。请选择一种安装方式。若要先试用，可双击 `Open-Windows.cmd`，再从 WorkBuddy 右栏的内置浏览器打开 http://127.0.0.1:17643/ 。
 
@@ -12,13 +12,15 @@
 
 DeepChat 沿用 DChat Lite 的插件标识 `dchat-lite` 和设备配对。默认通过 P2P 聊天。对方未连接时，本机加密保存最多 100 条待发消息，即使重启也会保留。双方同时打开私聊页并连接后自动发送。
 
-**与安卓或多位好友私聊**　点「好友」，首次使用先填写双方共用的服务地址。核对地址，输入邮箱和图中 4 位数字，点「发送邮箱验证码」。在原设备上输入邮件里的 6 位验证码，5 分钟内登录。首次登录自动注册。私下交换 16 位好友码，核对身份后同意申请。若对方有多台设备，请选定收件设备。
+**邮箱登录 / 注册**　打开 DeepChat，输入邮箱和图中 **4 位数字**，获取邮件后在原设备输入 **6 位验证码**。首次验证成功自动注册。GitHub 正式安装包已连接公共试用服务，无需填写地址或邀请码。
 
-公开安装包不内置服务地址。新部署默认采用邀请制。管理员[单独部署发件服务](https://github.com/Brickkkkkk/DeepChat/blob/v0.7.0/DEPLOY.md#邮箱验证码)并开启**开放注册**后，拿到地址的人通过图形码和邮箱验证码即可注册，无需邀请或加入允许名单。私人模式下只允许名单中的邮箱登录。
+**登录后的首页**　「我的好友」会显示好友人数、你的好友码、申请和添加入口。新账号从 0 位好友开始。双方使用各自的邮箱注册，私下交换 16 位好友码，一方申请，另一方同意。同一邮箱在多台设备上登录只代表一个账号。支持分别与多位好友聊天，目前没有群聊。
 
-旧版服务可在「更多登录方式」中选择邮件链接。未开通邮箱的邀请制信箱可选「仅用邀请注册单设备账号」。不要将邀请、验证码、链接或私信交给 AI。
+公共试用服务有容量限制。已有账号继续使用原服务。需要连接自建服务时，在邮箱登录页展开「更多选项」，选择「使用自建服务」。
 
-已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.7.0/USAGE.md)
+旧版服务可在「更多选项」中选择邮件链接。未开通邮箱的邀请制信箱可选「仅用邀请注册单设备账号」。不要将邀请、验证码、链接或私信交给 AI。
+
+已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.7.1/USAGE.md)
 
 如不想经过 AI，在本目录用 PowerShell 运行 `& ".\plugins\dchat-lite\skills\dchat-lite\bin\dchat-lite.exe" start`，手动打开上述网址。仅当要关闭本机所有 DeepChat 入口时，把命令末尾的 `start` 换成 `stop`。卸载时在相应的插件、技能或连接器列表中移除。
 

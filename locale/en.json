@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "DeepChat · Private chat",
-    "description": "Chat one-to-one from DeepSeek Harness with DSH, Codex or WorkBuddy users. Pair by device code or register by invitation and add friends on a private mailbox. DeepChat sends messages over P2P and encrypts pending messages on this device until both sides reconnect. A self-hosted mailbox is optional. The plugin does not forward messages to AI conversations."
+    "title": "DeepChat · Messages and friends",
+    "description": "Exchange messages from DeepSeek Harness with DSH, Codex or WorkBuddy users. Pair by device code or sign in by email and add friends. DeepChat sends messages over P2P and encrypts pending messages on this device until both sides reconnect. A self-hosted mailbox is optional. The plugin does not forward messages to AI conversations."
   }
 }

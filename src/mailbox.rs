@@ -9,7 +9,7 @@ use iroh::{PublicKey, SecretKey};
 use reqwest::{redirect, Client};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::{fs, path::Path, sync::Arc, time::Duration};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -23,6 +23,10 @@ fn origin(url: &str) -> bool {
     if let Some(port) = url.strip_prefix("http://127.0.0.1:") {
         return port.parse::<u16>().is_ok_and(|p| p > 0);
     }
+    cloud_run_origin(url)
+}
+
+fn cloud_run_origin(url: &str) -> bool {
     let Some(name) = url
         .strip_prefix("https://")
         .and_then(|s| s.strip_suffix(".run.app"))
@@ -37,6 +41,22 @@ fn origin(url: &str) -> bool {
                 && s.bytes()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
         })
+}
+
+// Resolve the login suggestion without enrolling a device or sending requests.
+pub(crate) fn default_service(dir: &Path, packaged: Option<&str>) -> String {
+    let path = dir.join("default-service.txt");
+    let local = fs::symlink_metadata(&path)
+        .ok()
+        .filter(|meta| meta.is_file() && meta.len() <= 262)
+        .and_then(|_| fs::read_to_string(path).ok());
+    local
+        .as_deref()
+        .map(|s| s.trim_end_matches(['\r', '\n']))
+        .filter(|url| cloud_run_origin(url))
+        .or_else(|| packaged.filter(|url| cloud_run_origin(url)))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 pub fn invitation(text: &str) -> Option<Invitation> {

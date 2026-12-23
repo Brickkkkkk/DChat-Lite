@@ -14,23 +14,23 @@ OUTPUT = Path(__file__).resolve().parents[1] / "index.json"
 def make_index(commit: str, timestamp: int) -> dict:
     plugin = {
         "name": "dsh-plugin-dchat-lite",
-        "title": "DeepChat · 好友私聊",
+        "title": "DeepChat · 消息与好友",
         "description": {
-            "zh": "在 DSH 侧边栏与使用 DSH、Codex 或 WorkBuddy 的好友文字私聊。默认 P2P，自建信箱支持私人邮箱登录、多设备同步好友。支持本机加密待发及已配对手机的 DSH 余额查询。支持 macOS arm64 和 Windows x64。",
-            "en": "Chat one-to-one in the DSH sidebar with a friend using DSH, Codex or WorkBuddy. P2P with an encrypted local queue. Add friends and sign in on multiple devices with private email profiles on a self-hosted mailbox. Supports macOS arm64 and Windows x64.",
+            "zh": "在 DSH 侧边栏用邮箱验证码登录，首次登录自动注册。添加好友后可与使用 DSH、Codex 或 WorkBuddy 的好友分别聊天，多台设备共享好友列表。支持免注册直接配对、本机加密待发和已配对手机的 DSH 余额查询。适用于 macOS arm64 和 Windows x64。",
+            "en": "Sign in by email code in the DSH sidebar. First-time users are registered automatically. Add friends, sync your contacts across devices and chat individually with DSH, Codex or WorkBuddy users. Direct pairing and an encrypted outbox are also available. Supports macOS arm64 and Windows x64.",
         },
         "author": "Brickkkkkk",
         "homepage": REPOSITORY,
         "repository": {"url": REPOSITORY},
         "metadata": {
             "keywords": [
-                "DeepChat", "DChat Lite", "dchat-lite", "离线发送", "双人私聊", "好友", "邀请注册", "friends", "私聊", "聊天", "chat",
+                "DeepChat", "DChat Lite", "dchat-lite", "离线发送", "邮箱登录", "好友", "邮箱注册", "friends", "私聊", "聊天", "chat",
                 "DSH", "Antigravity", "余额", "P2P", "离线信箱", "DeepSeek Harness", "Codex", "WorkBuddy",
             ]
         },
         "versions": [
             {
-                "version": "0.7.0",
+                "version": "0.7.1",
                 "publishTimestamp": timestamp,
                 "source": {"type": "git", "url": REPOSITORY, "commit": commit},
             }

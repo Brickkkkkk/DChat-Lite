@@ -9,7 +9,7 @@ const source = readFileSync(new URL('../../deploy/google-mail/Code.gs', import.m
 const deployment = 'A'.repeat(50)
 const email = 'a@example.test'
 
-function script() {
+function script(remaining = 100) {
   const props = new Map()
   const mail = []
   const app = vm.createContext({
@@ -21,7 +21,7 @@ function script() {
       getUuid: randomUUID, Charset: { UTF_8: 'utf8' },
       computeHmacSha256Signature: (body, key) => [...new Int8Array(createHmac('sha256', key).update(body).digest())]
     },
-    MailApp: { sendEmail: data => mail.push(data) },
+    MailApp: { getRemainingDailyQuota: () => remaining - mail.length, sendEmail: data => mail.push(data) },
     ContentService: { MimeType: { JSON: 'application/json' }, createTextOutput: s => ({ setMimeType: () => s }) }
   })
   vm.runInContext(source, app)
@@ -74,8 +74,16 @@ test('invalid, stale or tampered requests and header injection do not trigger ma
     assert.deepEqual(post(data), { ok: false })
   }
   assert.equal(mail.length, 0)
-  for (let n = 0; n < 6; n++) assert.equal(post(sign({ nonce: String(n).repeat(32) })).ok, n < 5)
-  assert.equal(mail.length, 5)
+  for (let n = 0; n < 31; n++) assert.equal(post(sign({ nonce: n.toString(16).padStart(32, '0') })).ok, n < 30)
+  assert.equal(mail.length, 30)
+})
+
+test('the Google sender keeps the last ten recipients in reserve', () => {
+  const { post, key, mail } = script(10)
+  const payload = JSON.stringify({ nonce: '1'.repeat(32), at: Date.now(), email, code: '123456' })
+  const signature = createHmac('sha256', key).update(payload).digest('hex')
+  assert.deepEqual(post(JSON.stringify({ payload, signature })), {ok: false})
+  assert.equal(mail.length, 0)
 })
 
 test('invalid sender, unexpected redirects and forged delivery receipts fail closed', async () => {

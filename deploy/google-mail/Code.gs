@@ -38,7 +38,9 @@ function reserve_(nonce) {
     const props = PropertiesService.getScriptProperties()
     const now = Date.now()
     const recent = JSON.parse(props.getProperty('RECENT') || '[]').filter(x => now - x.at < 86400000)
-    if (recent.length >= 5 || recent.some(x => x.nonce === nonce)) return false
+    if (recent.length >= 30 || recent.some(x => x.nonce === nonce)) return false
+    // Preserve headroom for other scripts using this Google account.
+    if (!(MailApp.getRemainingDailyQuota() > 10)) return false
     props.setProperty('RECENT', JSON.stringify(recent.concat({ nonce, at: now })))
     return true
   } finally {

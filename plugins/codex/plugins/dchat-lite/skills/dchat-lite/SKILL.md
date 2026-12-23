@@ -1,6 +1,6 @@
 ---
 name: dchat-lite
-description: 用户明确要求打开、启动或关闭 DeepChat（原名 DChat Lite）双人私聊时使用。仅管理本地入口。
+description: 用户明确要求打开、启动或关闭 DeepChat（原名 DChat Lite）消息与好友面板时使用。仅管理本地入口。
 ---
 
 用户要打开私聊时，只调用本插件的 `dchat_open`。工具不可用时，运行相对此文件所在目录的 `../../bin/dchat-lite start`，路径含空格须加引号。成功后仅回复 [打开私聊](http://127.0.0.1:17643/)，由用户在本机内置浏览器打开，然后停止。失败时简述原因。

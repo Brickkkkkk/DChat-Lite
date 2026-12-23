@@ -18,12 +18,13 @@ mkdir "$tmp/assets" "$tmp/classes" "$tmp/dex"
 cp -R "$project/res" "$tmp/res"
 mkdir -p "$tmp/res/drawable-nodpi"
 public="$project/../mobile/public"
-# Fixed allowlist: never package a live configuration, credentials or logs.
+# Fixed allowlist: never copy user settings, credentials or logs.
 for file in index.html style.css app.js api.js logo.png icon-192.png icon-512.png manifest.webmanifest; do
     cp "$public/$file" "$tmp/assets/"
 done
 # Build friend chat only into the local Android origin. The remote Agent
 # web client does not receive this entry point or the phone identity.
+# Only the optional DEEPCHAT_DEFAULT_SERVICE origin is embedded by bundle.js.
 node "$project/chat/bundle.js" "$tmp/assets"
 cp "$public/logo.png" "$tmp/res/drawable-nodpi/jellyfish.png"
 "$tools/aapt2" compile --dir "$tmp/res" -o "$tmp/resources.zip"

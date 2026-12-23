@@ -1,10 +1,11 @@
-import { mailboxAddress, mobileSession, parseInvite } from './session.js'
+import { mailboxAddress, mobileSession, parseInvite, savedMailbox } from './session.js'
 
 // Private chats have their own session and DOM. Nothing in this screen needs
 // the computer pairing keys, agent messages or their navigation state.
 const panel = document.getElementById('friendPanel')
 const open = document.getElementById('openFriends')
 const phone = document.getElementById('phone')
+const preset = __DEEPCHAT_DEFAULT_SERVICE__
 const stack = []
 const here = () => stack.at(-1)
 const rooms = new Map()
@@ -13,7 +14,7 @@ const friend = id => directory?.friends.find(person => person.id === id)
 const connected = view => friend(view.id)?.devices.includes(view.peer)
 const fingerprint = value => value.slice(0, 6) + '…' + value.slice(-6)
 let api, directory, ui, busy = false, polling = false, timer
-let generation = 0, address = ''
+let generation = 0, address = preset
 
 function node(tag, className, text) {
   const item = document.createElement(tag)
@@ -79,6 +80,13 @@ function controls() {
   if (ui.refresh && polling) ui.refresh.disabled = true
   if (ui.send) ui.send.disabled = busy || !connected(here()) || !ui.draft.value.trim()
   ui.tick?.()
+  // The first sign-in form is rendered while the saved session is loading.
+  // Wait for that operation to settle before starting the single-use puzzle.
+  if (!busy && ui.autoCaptcha) {
+    const load = ui.autoCaptcha
+    delete ui.autoCaptcha
+    load()
+  }
 }
 function setDirectory(data) {
   directory = data
@@ -98,8 +106,9 @@ function reset(message = '', error = false) {
   if (!here()) return
   const depth = stack.length - 1
   stack.length = 1
-  stack[0] = { page: 'home' }
+  stack[0] = { page: 'home', loadCaptcha: !error && !api?.url }
   paint()
+  ui.loadState?.(error)
   notice(message, error)
   if (depth) history.go(-depth)
 }
@@ -130,7 +139,10 @@ async function handleError(error, view) {
     if (view === here() || here()?.page === 'home' || here()?.page === 'choose') reset(error.message, true)
     return
   }
-  if (view === here()) notice(error.message || '无法连接信箱，请稍后重试。', true)
+  if (view === here()) {
+    ui.loadState?.(true)
+    notice(error.message || '连接失败，请稍后重试。', true)
+  }
 }
 async function perform(job, progress = '正在处理…') {
   if (busy || !here()) return
@@ -157,6 +169,7 @@ function update(action, body, message) {
 }
 function refresh() {
   perform(async view => {
+    ui.loadState?.(false)
     api ??= await mobileSession()
     if (view !== here()) return
     if (api.url) address = api.url
@@ -183,6 +196,7 @@ window.addEventListener('popstate', event => {
   if (!here()) return
   event.stopImmediatePropagation()
   const depth = event.state?.deepChatFriends
+  if (here().page === 'verify') stack[0].loadCaptcha = true
   if (here().page === 'verify' || !Number.isInteger(depth)) api?.cancel()
   if (Number.isInteger(depth) && depth >= 0 && depth < stack.length) {
     if (depth === stack.length - 1) return
@@ -202,8 +216,27 @@ open.onclick = () => {
   phone.inert = true
   panel.hidden = false
   directory = null
-  push('home')
-  refresh()
+  push('home', { loadCaptcha: true })
+  if (!api || api.url) refresh()
+}
+
+// The Android shell finishes restoring computer pairings asynchronously.
+// On a fresh preset install show sign-in instead of the computer URL form.
+// Restore a signed-in user's friends even when computers are paired. The
+// saved host is only a hint; a verified directory response is still required.
+if (location.origin === 'https://appassets.androidplatform.net') {
+  const loading = document.getElementById('loading')
+  const restored = new MutationObserver(showFirstScreen)
+  function showFirstScreen() {
+    if (!loading.hidden) return
+    restored.disconnect()
+    let returning = false
+    try { returning = !!savedMailbox(localStorage) } catch {}
+    const unpaired = !document.getElementById('pairing').hidden && document.getElementById('pairBack').hidden
+    if (returning || (preset && unpaired)) open.click()
+  }
+  restored.observe(loading, { attributes: true, attributeFilter: ['hidden'] })
+  showFirstScreen()
 }
 function paint() {
   dispose()
@@ -221,9 +254,18 @@ function paint() {
   panel.append(header, status, body)
   if (view.page === 'verify') view.link ? verifyLink(view) : verifyCode(view)
   else if (!api || (api.url && !directory)) {
-    body.append(hint('正在连接好友服务。若连接失败，请检查网络后重试。'), button('重试', refresh))
-  } else if (!api.url && !address) serviceSetup(view)
+    const loading = node('h3')
+    const retry = button('重试', refresh, 'solid fc-wide')
+    ui.loadState = failed => {
+      loading.textContent = failed ? '未能加载好友列表' : '正在加载好友列表…'
+      retry.hidden = !failed
+    }
+    ui.loadState(false)
+    body.append(loading, retry)
+  } else if (!api.url && (!address || view.settings)) serviceSetup(view)
   else if (!api.url) signIn(view)
+  else if (view.page === 'add') addFriend()
+  else if (view.page === 'requests') requests()
   else if (view.page === 'devices') devices()
   else if (view.page === 'confirm') confirmation(view)
   else if (view.page === 'choose') choose(view)
@@ -270,17 +312,18 @@ function serviceSetup(view) {
       if (parseInvite(ticket()).url !== target) return notice('服务地址与邀请不一致。', true)
       view.invite = ticket()
     }
-    if (view.previous !== target) {
+    if (address !== target) {
       delete view.email
       delete view.retryAt
     }
     address = target
+    view.settings = false
     view.invited = usingInvite
     view.loadCaptcha = true
     paint()
   })
   const service = field(box, '服务地址', 'https://….run.app', 'url')
-  service.value = view.previous || ''
+  service.value = address
   service.maxLength = 261
   const extra = node('div')
   let usingInvite = false
@@ -298,6 +341,11 @@ function serviceSetup(view) {
   })
   extra.hidden = true
   box.append(toggle, extra, submitButton('继续'))
+  if (address) box.append(button('返回邮箱登录', () => {
+    view.settings = false
+    view.loadCaptcha = true
+    paint()
+  }, 'link fc-wide'))
   ui.body.append(node('h3', '', '先连接好友所在的服务'),
     hint('向管理员索取好友服务地址，确认可信后继续。下一步只获取图形码。'), box,
     hint('手机和电脑共用昵称与好友，聊天记录独立。服务管理员可见设备码和好友关系。'))
@@ -323,11 +371,11 @@ function signIn(view) {
   let invite = view.invite || ''
   delete view.invite
   let link = false, ready = false
-  ui.title.textContent = '邮箱登录'
+  ui.title.textContent = '邮箱登录 / 注册'
   const box = form(() => {
     const email = mail.value.trim()
     if (!email) return notice('请填写邮箱。', true)
-    if (view.invited && !invite) return notice('请在「服务设置」重新粘贴管理员邀请。', true)
+    if (view.invited && !invite) return notice('请在「更多方式」的「服务设置」重新粘贴管理员邀请。', true)
     if (!link && !ready) return loadCaptcha()
     if (!link && !/^[0-9]{4}$/.test(answer.value)) return notice('请输入图片中的 4 位数字。', true)
     if (submit.disabled) return
@@ -356,37 +404,38 @@ function signIn(view) {
   puzzle.append(image)
   const submit = submitButton('获取验证码')
   const more = node('div', 'row')
+  const settings = button('服务设置', () => {
+    api.cancel()
+    view.settings = true
+    paint()
+  }, 'link fc-wide')
   const options = button('更多方式', () => {
-    switchMode.hidden = !switchMode.hidden
+    settings.hidden = switchMode.hidden = !switchMode.hidden
     options.setAttribute('aria-expanded', String(!switchMode.hidden))
   })
+  options.setAttribute('aria-expanded', 'false')
   const switchMode = button('旧版邮件链接登录', () => {
     api.cancel()
     clearPuzzle()
     link = !link
     switchMode.textContent = link ? '改用邮箱验证码' : '旧版邮件链接登录'
-    ui.title.textContent = link ? '邮件链接登录' : '邮箱登录'
+    ui.title.textContent = link ? '邮件链接登录' : '邮箱登录 / 注册'
     answer.required = !link
     puzzle.hidden = note.hidden = link
     notice()
     controls()
     if (!link) loadCaptcha()
   }, 'link fc-wide')
-  switchMode.hidden = true
-  more.append(options, button('服务设置', () => {
-    api.cancel()
-    view.previous = address
-    address = ''
-    paint()
-  }))
-  box.append(puzzle, note, submit, more, switchMode)
-  ui.body.append(node('h3', '', '登录 DeepChat'),
-    hint('首次登录自动注册。登录后可在「我的设备」修改昵称。'), box,
-    hint(view.invited ? '邀请制服务每次登录需要一份新邀请。' :
-      '开放注册无需邀请或白名单。只有私人名单模式需要管理员将你的邮箱加入白名单。'))
+  settings.hidden = switchMode.hidden = true
+  more.append(options)
+  box.append(puzzle, note, submit, more, switchMode, settings)
+  ui.body.append(node('h3', '', '欢迎使用 DeepChat'), hint('首次验证邮箱后自动注册。'))
+  if (address !== preset) ui.body.append(node('code', 'fc-code', address))
+  ui.body.append(box)
+  if (view.invited) ui.body.append(hint('邀请制服务每次登录需要一份新邀请。'))
   ui.clearSecret = () => {
     invite = answer.value = ''
-    if (view.invited && !busy && document.hidden) notice('邀请已清除，请到「服务设置」重新粘贴。', true)
+    if (view.invited && !busy && document.hidden) notice('邀请已清除，请到「更多方式」的「服务设置」重新粘贴。', true)
   }
   countdown(view.retryAt || 0, left => {
     const waiting = !link && left && mail.value.trim().toLowerCase() === view.email?.toLowerCase()
@@ -423,7 +472,7 @@ function signIn(view) {
   clearPuzzle()
   if (view.loadCaptcha) {
     delete view.loadCaptcha
-    loadCaptcha()
+    ui.autoCaptcha = loadCaptcha
   }
 }
 
@@ -451,10 +500,7 @@ function verifyCode(view) {
   code.className = 'fc-otp'
   code.autocomplete = 'one-time-code'
   ui.clearSecret = () => { code.value = '' }
-  const resend = button('重新获取', () => {
-    stack[0].loadCaptcha = true
-    back()
-  })
+  const resend = button('重新获取', back)
   const submit = submitButton('验证并登录')
   const actions = node('div', 'row')
   actions.append(button('修改邮箱', back), resend)
@@ -491,6 +537,7 @@ function verifyLink() {
 
 function book() {
   const { me, friends, incoming, outgoing } = directory
+  ui.title.textContent = '我的好友 · ' + friends.length
   ui.header.append(icon('sync', '刷新好友和申请', refresh))
   const profile = node('div', 'fc-card')
   const row = node('div', 'row')
@@ -498,7 +545,9 @@ function book() {
   const code = node('code', '', me.code)
   const share = node('div', 'row')
   const view = here()
-  share.append(code, button('复制好友码', async () => {
+  const myCode = node('div', 'title')
+  myCode.append(node('small', '', '我的好友码'), code)
+  share.append(myCode, button('复制好友码', async () => {
     try {
       await navigator.clipboard.writeText(me.code)
       if (view === here()) notice('好友码已复制')
@@ -507,26 +556,53 @@ function book() {
     }
   }))
   profile.append(row, share)
+  const actions = node('div', 'fc-actions')
+  const openRequests = () => {
+    push('requests')
+    refresh()
+  }
+  actions.append(button('添加好友', () => push('add'), 'solid'),
+    button('新申请 · ' + incoming.length, openRequests, incoming.length ? 'fc-accept' : 'fc-neutral'))
+  ui.body.append(profile, actions)
+  if (friends.length) people(friends, 'friends')
+  else {
+    const empty = node('div', 'fc-empty')
+    empty.append(node('h3', '', '还没有好友'), hint(incoming.length
+      ? '打开「新申请」，同意好友申请后就能聊天。'
+      : '把你的好友码发给对方，或点「添加好友」输入对方的好友码。'))
+    ui.body.append(empty)
+  }
+  if (outgoing.length) ui.body.append(button('已发出的申请 · ' + outgoing.length, openRequests, 'link fc-wide'))
+}
+function addFriend() {
+  ui.title.textContent = '添加好友'
   const box = form(() => {
     const value = input.value.replace(/[\s-]/g, '').toLowerCase()
-    if (!/^[a-f0-9]{16}$/.test(value) || value === me.code) return notice('请核对对方的 16 位好友码。', true)
+    if (!/^[a-f0-9]{16}$/.test(value) || value === directory.me.code) return notice('请核对对方的 16 位好友码。', true)
     update('request', { code: value }, '已发出好友申请')
   })
-  box.className = 'row fc-inline'
-  const input = field(box, '添加好友', '对方的 16 位好友码')
+  const input = field(box, '好友码', '对方的 16 位好友码')
   input.maxLength = 32
-  box.append(submitButton('申请', 'solid'))
-  ui.body.append(profile, box, hint('只能添加同一好友服务的用户。请私下核对身份。'))
-  if (incoming.length) people('收到的申请', incoming, 'incoming')
-  people('我的好友', friends, 'friends')
-  if (!friends.length) ui.body.append(hint('把你的好友码私下发给对方，或输入对方的好友码。'))
-  if (outgoing.length) people('已发出的申请', outgoing, 'outgoing')
+  box.append(submitButton('发送好友申请'))
+  ui.body.append(box, hint('对方同意后，你们会出现在彼此的好友列表里。'))
 }
-function people(title, items, group) {
-  ui.body.append(node('h3', 'fc-label', title + ' · ' + items.length))
+function requests() {
+  const { incoming, outgoing } = directory
+  ui.title.textContent = '新申请 · ' + incoming.length
+  ui.header.append(icon('sync', '刷新好友和申请', refresh))
+  if (incoming.length) people(incoming, 'incoming')
+  else ui.body.append(hint('暂无新的好友申请。'))
+  if (outgoing.length) {
+    ui.body.append(node('h3', 'fc-label', '已发出的申请 · ' + outgoing.length))
+    people(outgoing, 'outgoing')
+  }
+}
+function people(items, group) {
+  const list = node('ul', 'fc-people')
+  list.setAttribute('aria-label', { friends: '好友列表', incoming: '收到的申请', outgoing: '已发出的申请' }[group])
   for (const { name, id, peer, devices } of items) {
     const subject = { peer, id }
-    const row = node('div', 'row fc-line')
+    const row = node('li', 'row fc-line')
     const available = group === 'friends' && devices.length
     const item = available ? button('', () => enter(id, devices.length === 1 ? peer : null), 'fc-person')
       : node('div', 'fc-person')
@@ -541,8 +617,9 @@ function people(title, items, group) {
       row.append(button('拒绝', () => update('decline', subject, '已拒绝申请')),
         button('同意', () => update('accept', subject, '已添加好友'), 'fc-accept'))
     } else row.append(button('撤回', () => update('cancel', subject, '已撤回申请')))
-    ui.body.append(row)
+    list.append(row)
   }
+  ui.body.append(list)
 }
 function deviceRow(peer, label, action) {
   const row = node('div', 'row fc-line')
@@ -564,8 +641,8 @@ function devices() {
   nickname.value = directory.me.name
   box.append(submitButton('修改', 'solid'))
   ui.body.append(box, node('h3', 'fc-label', '已登录的设备 · ' + directory.devices.length),
-    hint('请在其他设备上用同一信箱和邮箱登录。昵称和好友会同步，消息只发到选中的设备。'),
-    node('code', 'fc-code', api.url))
+    hint('用同一邮箱登录其他设备即可同步昵称和好友。消息只发到选中的设备。'))
+  if (api.url !== preset) ui.body.append(hint('其他设备也需要使用以下服务。'), node('code', 'fc-code', api.url))
   directory.devices.forEach((peer, i) => {
     const owner = peer === api.device
     deviceRow(peer, owner ? '本机' : '设备 ' + (i + 1), owner ? null :

@@ -39,7 +39,7 @@ window.__ModuleLoader__.load({
       }, [attempt])
       const notice = status === 'local' ? '请在本机桌面版 DSH 中打开。'
         : status === 'failed' ? '本地服务启动失败。请检查插件版本和系统权限，再点重试。'
-        : '正在打开好友私聊…'
+        : '正在打开 DeepChat…'
       return h('section', {
         'aria-label': 'DeepChat', style: {
           height: '100%', width: '100%', minHeight: 0, display: 'flex', flexDirection: 'column',
@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
       status !== 'local' && link()),
       status === 'ready'
         ? h('iframe', {
-          title: '好友私聊', src: url, referrerPolicy: 'no-referrer',
+          title: 'DeepChat · 消息与好友', src: url, referrerPolicy: 'no-referrer',
           allow: 'clipboard-write', sandbox: 'allow-scripts allow-same-origin allow-forms',
           style: { flex: '1 1 auto', width: '100%', border: 0, minHeight: 0 }
         })

@@ -2,10 +2,10 @@ import { randomBytes } from 'node:crypto'
 import { Failure } from './protocol.js'
 
 const DAY = 86_400_000
-const MAX_DEVICES = 20
-const MAX_ACCOUNTS = 20
+const DEFAULT = Object.freeze({ devices: 20, accounts: 20, admissions: 5, mail: 5 })
+const TRIAL = Object.freeze({ devices: 120, accounts: 80, admissions: 15, mail: 30 })
+export const capacity = publicTrial => publicTrial ? TRIAL : DEFAULT
 const MAX_ACCOUNT_DEVICES = 5
-const MAX_ADMISSIONS_PER_DAY = 5
 
 export const recent = (times, now) => (times ?? []).filter(t => t > now - DAY)
 export const pair = (a, b) => a < b ? a + '_' + b : b + '_' + a
@@ -58,10 +58,10 @@ export function setName(roster, profile, name) {
   profile.name = name
 }
 
-function admit(roster, now) {
-  if (Object.keys(roster.devices).length >= MAX_DEVICES) throw new Failure(409, 'device_limit')
+function admit(roster, now, limits = DEFAULT) {
+  if (Object.keys(roster.devices).length >= limits.devices) throw new Failure(409, 'device_limit')
   const admissions = recent(roster.admissions, now)
-  if (admissions.length >= MAX_ADMISSIONS_PER_DAY) throw new Failure(429, 'registration_limit')
+  if (admissions.length >= limits.admissions) throw new Failure(429, 'registration_limit')
   roster.admissions = [...admissions, now]
 }
 
@@ -99,7 +99,7 @@ function migrate(roster, device, account) {
   }
 }
 
-export async function login(tx, roster, device, { box, keySig, name }, { account, grant }, now) {
+export async function login(tx, roster, device, { box, keySig, name }, { account, grant }, now, limits = DEFAULT) {
   const path = 'dchat_expiring/login_' + grant
   if (await tx.get(path)) throw new Failure(409, 'replay')
   // Never recycle a former friend's public key into another account. The
@@ -114,10 +114,10 @@ export async function login(tx, roster, device, { box, keySig, name }, { account
   if (!current) {
     if (Object.values(roster.devices).filter(v => v.account === account).length >= MAX_ACCOUNT_DEVICES)
       throw new Failure(409, 'device_limit')
-    admit(roster, now)
+    admit(roster, now, limits)
   }
   if (!profile) {
-    if (Object.keys(roster.accounts).length >= MAX_ACCOUNTS) throw new Failure(409, 'account_limit')
+    if (Object.keys(roster.accounts).length >= limits.accounts) throw new Failure(409, 'account_limit')
     profile = { epoch: current?.epoch ?? randomBytes(16).toString('hex'), peer: device }
     if (current?.code) profile.code = current.code
     setName(roster, profile, current?.name ?? name ?? 'DeepChat')
