@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { deviceIdentity } from './messages.js'
+import { deviceIdentity, newId } from './messages.js'
 import { createSession, mailboxAddress, post } from './session.js'
 import { memoryStore } from '../../cloud/tests/memory.js'
 import { emailAuth, emailId } from '../../cloud/email.js'
@@ -24,7 +24,7 @@ async function fixture(method = 'link') {
   const store = memoryStore()
   const mail = new Map()
   const key = randomBytes(32)
-  const accounts = ['one@example.test', 'two@example.test']
+  const accounts = ['one@example.test', 'two@example.test', 'three@example.test']
   const env = { DCHAT_INVITE_KEY: key.toString('hex'), DCHAT_ACCESS_MODE: 'private', DCHAT_EMAIL_METHOD: method,
     DCHAT_FIREBASE_PROJECT: 'test-auth', DCHAT_FIREBASE_API_KEY: randomBytes(20).toString('hex'),
     DCHAT_PRIVATE_IDS: accounts.map(s => emailId(key, s)).join(':') }
@@ -270,4 +270,246 @@ test('a phone rejects a different sender, recipient, or corrupted packet', () =>
   assert.throws(() => other.open(one.device, msg))
   assert.throws(() => one.seal(other.device, two, 'no'))
   assert.throws(() => two.open(one.device, { ...msg, packet: msg.packet.slice(0, -2) }))
+})
+
+test('Android can read a Rust v2 group packet, with strict version, group and sender checks', () => {
+  const phone = deviceIdentity(new Uint8Array(32).fill(11))
+  const sender = deviceIdentity(new Uint8Array(32).fill(12))
+  const at = 1798080000124, group = '22223333-7777-4abc-9def-c011ab001001'
+  const msg = {
+    id: 'cf6dd687-9f70-4d8c-8074-61d6b8c37232',
+    packet: 'ApJU-8LFMF86GBBr6esIjDii8ie-pAmEW-99OytO7F09HaTZXMGEG7xdOQL9AQnBOdKnaplDmEUHVtlBaWs7uLGbxDxiVfWgrVpeG_c623XiWCb_ZzAl0AyDJ6Y8C0rvqMUe8LkfUWU_FdxFGJmOAVUOxHtFVsOeLDIUVjQZUriHqieqJw-q9gOHJCRNEGiCcRuXkC984BqewrsFoOLP9w'
+  }
+  assert.deepEqual(phone.open(sender.device, msg, at, group), { id: msg.id, text: 'Rust 你好', mine: false, at })
+  assert.throws(() => phone.open(sender.device, msg, at))
+  assert.throws(() => phone.open(sender.device, msg, at, newId()))
+  assert.throws(() => phone.open(sender.device, { ...msg, id: newId() }, at, group))
+  assert.throws(() => phone.open(sender.device, sender.seal(phone.device, phone, 'private', at), at, group))
+  assert.throws(() => phone.open(sender.device, msg, at + 86400001, group))
+  const large = phone.request('group_send', { packets: Array(35).fill({ packet: 'x'.repeat(10923) }) })
+  assert.equal(JSON.parse(Buffer.from(large.payload, 'base64url')).packets.length, 35)
+})
+
+test('three accounts, four phones, one inbox per device with separate private and group unread', async () => {
+  const { phone, signIn, tick } = await fixture()
+  const a = phone(), b = phone(), c = phone(), b2 = phone()
+  await signIn(a.app, 0, '蓝')
+  for (const [index, person] of [b, c].entries()) {
+    const target = await signIn(person.app, index + 1, index ? '白' : '青')
+    const pending = await a.app.call('request', { code: target.me.code })
+    await person.app.call('accept', { peer: a.app.device, id: pending.outgoing[0].id })
+  }
+  tick()
+  await signIn(b2.app, 1)
+  const peers = [b.app.device, c.app.device]
+  const created = await a.app.call('group_create', { name: '三人行', peers })
+  const { group } = created
+  assert.equal(created.groups[0].id, group)
+  assert.equal(created.groups[0].owner, true)
+  for (const client of [b, b2, c]) {
+    const current = await client.app.call('directory')
+    assert.equal(current.groups[0].members.length, 3)
+    assert.equal(current.groups[0].owner, false)
+  }
+  const sent = await a.app.sendGroup(group, '四台设备')
+  const direct = await a.app.send(b.app.device, '只发给青的手机')
+  const another = await c.app.sendGroup(group, '不是好友也能在群里交流')
+  const { items } = await b.app.inbox()
+  assert.deepEqual(items.map(x => x.id).sort(), [sent.id, direct.id, another.id].sort())
+  assert.equal(items.find(x => x.id === another.id).sender, '白')
+  assert.equal(items.find(x => x.id === direct.id).link, created.friends.find(x => x.peer === b.app.device).id)
+  assert.deepEqual((await b.app.inbox()).items, [])
+  assert.deepEqual((await b2.app.inbox()).items.map(x => x.id).sort(), [sent.id, another.id].sort())
+  assert.deepEqual((await c.app.inbox()).items.map(x => x.id), [sent.id])
+  assert.deepEqual((await a.app.inbox()).items.map(x => x.id), [another.id])
+  const raw = JSON.stringify([...b.map.values()])
+  assert(!raw.includes(direct.text) && !raw.includes(sent.text) && !raw.includes(another.text))
+  const restored = b.restore()
+  await restored.call('directory')
+  assert.deepEqual(restored.restoreUnread(), items)
+  assert.deepEqual(restored.restoreUnread(), [])
+  restored.markRead({ group })
+  const next = b.restore()
+  await next.call('directory')
+  assert.deepEqual(next.restoreUnread().map(x => x.id), [direct.id])
+  next.markRead({ id: items.find(x => x.id === direct.id).link, peer: a.app.device })
+  assert(![...b.map.keys()].some(key => key.startsWith('deepchat-unread-')))
+  assert(!JSON.stringify([...b.map.values()]).includes(direct.id))
+  await c.app.call('group_leave', { group })
+  assert.deepEqual([...c.map.values()], [url])
+  await assert.rejects(c.app.sendGroup(group, 'no'), { code: 'not_member' })
+  await assert.rejects(a.app.sendGroup(group, '先刷新'), { code: 'group_changed' })
+  const reduced = await a.app.call('directory')
+  assert.equal(reduced.groups[0].members.length, 2)
+  await a.app.call('group_leave', { group })
+  assert.equal((await b2.app.call('directory')).groups.length, 0)
+  assert.deepEqual([...b2.map.values()], [url])
+})
+
+function inboxFixture() {
+  const identity = deviceIdentity(randomBytes(32))
+  const friend = deviceIdentity(randomBytes(32))
+  const other = deviceIdentity(randomBytes(32))
+  const messages = [], acked = [], sent = [], storage = new Map()
+  const group = newId(), link = newId()
+  const person = (who, name) => ({ peer: who.device, devices: [who.device], name })
+  const directory = {
+    me: { peer: identity.device, name: '测试', code: 'a'.repeat(16) },
+    friends: [{ ...person(friend, '好友'), id: link }], incoming: [], outgoing: [],
+    devices: [identity.device],
+    groups: [{ id: group, owner: false, name: '测试群', members: [person(identity, '我'), person(friend, '好友')] }]
+  }
+  const keys = [{ peer: friend.device, box: friend.box, keySig: friend.keySig }]
+  const restore = () => createSession(identity, {
+    getItem: k => storage.get(k) ?? (k === 'deepchat-friend-mailbox-v1' ? url : null),
+    setItem: (k, v) => storage.set(k, v), removeItem: k => storage.delete(k)
+  }, async (_, action, request) => {
+    const body = JSON.parse(Buffer.from(request.payload, 'base64url'))
+    if (action === 'directory') return directory
+    if (action === 'inbox') return { messages }
+    if (action === 'inbox_ack') { acked.push(...body.receipts); throw new Error('lost ACK') }
+    if (action === 'group_keys') return { keys }
+    if (action === 'group_send') sent.push(body)
+    return {}
+  })
+  const direct = () => ({ receipt: newId(), peer: friend.device, link, ...friend.seal(identity.device, identity, '你好') })
+  return { app: restore(), restore, friend, other, identity, keys, messages, acked, sent, directory, group, link, direct, storage }
+}
+
+test('untrusted routes, invalid packets, replays and unexpected recipients never produce extra messages', async () => {
+  const { app, friend, other, identity, keys, messages, acked, sent, group, direct, storage } = inboxFixture()
+  await app.call('directory')
+  const one = direct()
+  const groupMessage = { receipt: newId(), peer: friend.device, group,
+    ...friend.seal(identity.device, identity, '测试', Date.now(), group) }
+  messages.push(one, one, { ...direct(), link: newId() }, { ...direct(), group },
+    { ...direct(), peer: other.device }, { ...direct(), packet: 'corrupted' },
+    { ...groupMessage, group: newId() }, { ...direct(), link: undefined, group }, groupMessage)
+  const batch = await app.inbox()
+  assert.deepEqual(batch.items.map(item => item.id), [one.id, groupMessage.id])
+  assert.equal(batch.skipped, 2)
+  const receipts = [one.receipt, messages[5].receipt, messages[7].receipt, groupMessage.receipt]
+  assert.deepEqual(acked, receipts)
+  app.markRead({ group })
+  assert.deepEqual((await app.inbox()).items, [])
+  assert.deepEqual(acked, receipts.concat(receipts))
+  keys.splice(0, 1, { peer: other.device, box: other.box, keySig: other.keySig })
+  await assert.rejects(app.sendGroup(group, 'no'), { code: 'group_changed' })
+  keys[0].peer = friend.device
+  await assert.rejects(app.sendGroup(group, 'no'))
+  assert.deepEqual(sent, [])
+  await app.logout()
+  assert.equal(storage.size, 0)
+})
+
+test('a full unread cache leaves undelivered receipts on the server until a conversation is read', async () => {
+  const { app, messages, acked, direct, link, friend } = inboxFixture()
+  await app.call('directory')
+  for (let i = 0; i < 10; i++) {
+    messages.splice(0, 10, ...Array.from({ length: 10 }, direct))
+    assert.equal((await app.inbox()).items.length, 10)
+  }
+  messages.splice(0, 10, direct())
+  assert.equal((await app.inbox()).full, true)
+  assert.equal(acked.length, 100)
+  app.markRead({ id: link, peer: friend.device })
+  assert.equal((await app.inbox()).items.length, 1)
+  assert.equal(acked.length, 101)
+})
+
+test('directories reject duplicate members, missing self, malformed owners and invalid group IDs', async () => {
+  for (const change of [
+    group => group.members.push(group.members[0]),
+    group => { group.members = group.members.slice(1) },
+    group => { group.owner = 1 }, group => { group.id = 'bad' }
+  ]) {
+    const { app, directory } = inboxFixture()
+    change(directory.groups[0])
+    await assert.rejects(app.call('directory'), { code: 'bad_response' })
+  }
+})
+
+test('corrupt and expired packets in a full first page are retired without acknowledging unknown routes', async () => {
+  const { app, messages, acked, direct, friend, identity } = inboxFixture()
+  await app.call('directory')
+  for (let i = 0; i < 10; i++) {
+    const packet = i % 2 ? friend.seal(identity.device, identity, '过期', Date.now() - 86401000) : { packet: 'bad' }
+    messages.push({ ...direct(), ...packet })
+  }
+  const batch = await app.inbox()
+  assert.equal(batch.skipped, 10)
+  assert.deepEqual(batch.items, [])
+  assert.deepEqual(acked, messages.map(m => m.receipt))
+  const valid = direct()
+  messages.splice(0, 10, valid, { ...direct(), packet: 'bad', link: newId() })
+  assert.equal((await app.inbox()).items[0].id, valid.id)
+  assert.equal(acked.length, 11)
+  assert.equal(acked.at(-1), valid.receipt)
+})
+
+test('read IDs survive lost ACK and restart, with sender and conversation isolation', async () => {
+  const { app, restore, friend, other, identity, group, direct, messages, acked, directory, storage } = inboxFixture()
+  directory.groups[0].members.push({ peer: other.device, devices: [other.device], name: '另一人' })
+  await app.call('directory')
+  const original = direct()
+  const groupPacket = from => ({ group, receipt: newId(), peer: from.device,
+    ...from.seal(identity.device, identity, '同号不同会话', Date.now(), group, original.id) })
+  messages.push(groupPacket(friend))
+  assert.equal((await app.inbox()).items.length, 1)
+  app.markRead({ group })
+  assert(!JSON.stringify([...storage.values()]).includes(original.id))
+  const next = restore()
+  await next.call('directory')
+  assert.deepEqual(next.restoreUnread(), [])
+  messages.push(groupPacket(other), original)
+  const batch = await next.inbox()
+  assert.deepEqual(batch.items.map(m => m.peer), [other.device, friend.device])
+  assert.equal(acked.length, 4)
+  next.markRead({ group })
+  next.markRead({ id: original.link, peer: friend.device })
+  const again = restore()
+  await again.call('directory')
+  assert.deepEqual((await again.inbox()).items, [])
+  assert.equal(acked.length, 7)
+  await again.logout()
+  assert.equal(storage.size, 0)
+})
+
+test('cached group packets from a departed member survive, new ones do not, and leaving clears them', async () => {
+  const { app, restore, friend, other, identity, group, messages, acked, directory } = inboxFixture()
+  directory.groups[0].members.push({ peer: other.device, devices: [other.device], name: '另一人' })
+  const message = () => ({ group, receipt: newId(), peer: friend.device,
+    ...friend.seal(identity.device, identity, '此前发言', Date.now(), group) })
+  messages.push(message())
+  await app.call('directory')
+  assert.equal((await app.inbox()).items.length, 1)
+  directory.groups[0].members.splice(1, 1)
+  await app.call('directory')
+  const next = restore()
+  await next.call('directory')
+  const cached = next.restoreUnread()
+  assert.equal(cached[0].id, messages[0].id)
+  assert.equal(cached[0].sender, '已退出群的成员')
+  messages.push(message())
+  assert.deepEqual((await next.inbox()).items, [])
+  assert.equal(acked.length, 1)
+  directory.groups = []
+  await next.call('directory')
+  const after = restore()
+  await after.call('directory')
+  assert.deepEqual(after.restoreUnread(), [])
+})
+
+test('unavailable storage and failed directory refresh do not acknowledge pending messages', async () => {
+  const { app, storage, messages, direct, acked } = inboxFixture()
+  await app.call('directory')
+  messages.push(direct(), { ...direct(), link: newId() })
+  await assert.rejects(app.inbox(async () => { throw new Error('offline') }), /offline/)
+  assert.deepEqual(acked, [])
+  storage.set = () => { throw new Error('storage quota') }
+  await assert.rejects(app.inbox(), { code: 'storage_full' })
+  assert.deepEqual(acked, [])
+  delete storage.set
+  assert.equal((await app.inbox()).items.length, 1)
+  assert.deepEqual(acked, [messages[0].receipt])
 })

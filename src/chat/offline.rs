@@ -137,12 +137,12 @@ impl Chat {
             mailbox.queue(&self.secret, &peer, &id, packet).await,
         )
     }
-    // The visible local panel ticks once per state read. Take a maximum of
-    // one automatic batch per minute across panels, never while unattended.
+    // All panels and conversations share a single automatic batch per minute.
     pub fn check_mail(self: &Shared) {
         {
             let mut r = self.room.lock().unwrap();
-            if !r.mail_allowed()
+            if !(r.directory.global_inbox() || r.mail_allowed())
+                || r.directory.initial_sync_pending()
                 || r.cloud.mailbox.is_none()
                 || r.cloud.busy
                 || r.cloud.next_check.is_some_and(|t| t > Instant::now())
@@ -161,14 +161,21 @@ impl Chat {
             let mut r = self.room.lock().unwrap();
             ensure!(!r.cloud.busy, "正在收信，请稍候");
             let (mailbox, epoch) = r.cloud.snapshot().context("未启用信箱")?;
-            let peer = r.peer.context("请先配对")?;
-            ensure!(r.mail_allowed(), "请先互加好友再通过云端收信");
+            let peer = if r.directory.global_inbox() {
+                None
+            } else {
+                ensure!(r.mail_allowed(), "请先互加好友再通过云端收信");
+                Some(r.peer.context("请先配对")?)
+            };
             r.cloud.busy = true;
             r.cloud.next_check = Some(Instant::now() + Duration::from_secs(60));
             r.revision += 1;
             (mailbox, peer, epoch)
         };
         let result = async {
+            let Some(peer) = peer else {
+                return self.poll_inbox(&mailbox).await;
+            };
             let packets = mailbox.poll(&self.secret, &peer).await?;
             let mut ids = Vec::new();
             let mut rejected = false;
@@ -199,6 +206,10 @@ impl Chat {
             Ok(())
         }
         .await;
-        self.finish_at(self.checked(&mailbox, result), "已检查信箱", Some(epoch))
+        self.finish_at(
+            self.checked(&mailbox, result),
+            "已检查信箱",
+            peer.map(|_| epoch),
+        )
     }
 }

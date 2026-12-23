@@ -137,7 +137,7 @@ public final class MainActivity extends Activity {
                 // certificate verification and the API's redirect policy.
                 boolean mailbox = url.getEncodedAuthority() != null
                         && url.getEncodedAuthority().matches("[a-z0-9-]+(?:[.][a-z0-9-]+)*[.]run[.]app")
-                        && path.matches("/v1/(?:email_captcha|email_start|email_login|directory|profile|revoke|request|accept|decline|cancel|remove|key|send|poll|ack|leave)");
+                        && path.matches("/v1/(?:email_captcha|email_start|email_login|directory|profile|revoke|request|accept|decline|cancel|remove|key|send|poll|ack|leave|inbox|inbox_ack|group_create|group_keys|group_send|group_leave)");
                 if (!request.isForMainFrame() && ("/api/mobile".equals(path) || mailbox)
                         && ("POST".equals(method) || "OPTIONS".equals(method))) return null;
                 return blocked();

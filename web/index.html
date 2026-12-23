@@ -40,11 +40,17 @@
 
   <main id="app">
     <header>
+      <button id="toList" type="button" aria-label="返回会话列表" hidden>
+        <svg aria-hidden="true"><path d="m15 5-7 7 7 7" transform="scale(.8)"/></svg><span id="backBadge" class="badge" hidden></span>
+      </button>
       <div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg></div>
       <div class="heading">
         <h1 id="title" dir="auto">DeepChat</h1>
         <p id="connection" role="status">正在连接本机服务…</p>
       </div>
+      <button type="button" id="refreshInbox" class="icon" aria-label="立即收取" title="立即收取" hidden>
+        <svg aria-hidden="true"><use href="#cycle"/></svg>
+      </button>
       <button type="button" id="friends" aria-haspopup="dialog" aria-controls="contacts" disabled>
         <svg aria-hidden="true"><use href="#people"/></svg>好友<span id="requestCount" hidden></span>
       </button>
@@ -69,7 +75,13 @@
           <svg class="right" aria-hidden="true"><use href="#arrow"/></svg>
         </button>
         <section id="homeBook" aria-labelledby="homeTitle" hidden>
-          <div class="line">
+          <div class="line" id="tabs" hidden>
+            <button type="button" id="toRooms" aria-controls="rooms">会话<span id="totalBadge" class="badge" hidden></span></button>
+            <button type="button" id="toFriends" aria-controls="homeList">好友</button>
+            <button type="button" id="newGroup" aria-haspopup="dialog" aria-controls="groupDialog"><svg aria-hidden="true"><use href="#people"/></svg>建群</button>
+            <button type="button" id="quickAdd" aria-label="添加好友" title="添加好友"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          </div>
+          <div class="line" id="bookTools">
             <h2 id="homeTitle">我的好友</h2>
             <button type="button" class="icon" id="homeRefresh" title="刷新好友" aria-label="刷新好友"><svg aria-hidden="true"><use href="#cycle"/></svg></button>
             <button type="button" class="primary" id="homeAdd">添加好友</button>
@@ -82,6 +94,11 @@
           <p id="homeError" class="error" role="alert" hidden></p>
           <p id="homeStatus" role="status" hidden></p>
           <button type="button" class="action" id="homeRequests" hidden></button>
+          <ul id="rooms" aria-label="会话列表" hidden></ul>
+          <div id="noRooms" class="center" hidden>
+            <h3>暂无会话</h3>
+            <button type="button" class="link" id="startChat">从好友发起聊天</button>
+          </div>
           <ul id="homeList" aria-label="好友列表"></ul>
           <div id="homeEmpty">
             <svg aria-hidden="true"><use href="#people"/></svg>
@@ -104,7 +121,7 @@
           <textarea id="theirs" rows="3" placeholder="粘贴对方的 64 位设备码" spellcheck="false" autocapitalize="none" autocorrect="off" required></textarea>
           <p role="alert" id="pairError" class="error" hidden></p>
           <button id="pair" class="primary" type="submit" disabled>确认配对</button>
-          <p class="fine">直接配对无需注册，各插件共用。已收发的记录只留在内存中，本机待发消息加密保存，最多 100 条。默认通过 iroh 发现对方，必要时使用中继。</p>
+          <p class="fine">直接配对无需注册，各插件共用。直接配对的记录只留在内存中，本机待发消息加密保存，最多 100 条。默认通过 iroh 发现对方，必要时使用中继。</p>
         </form>
       </div>
     </section>
@@ -135,12 +152,32 @@
     <div id="toast" role="status" hidden></div>
   </main>
 
+  <dialog id="groupDialog" aria-labelledby="groupTitle">
+    <div class="line">
+      <h2 id="groupTitle">发起群聊</h2>
+      <button type="button" class="icon" id="cancelGroup" aria-label="取消建群"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <form id="groupForm" autocomplete="off">
+      <label for="groupName">群名称</label>
+      <input id="groupName" required placeholder="给群聊取个名字" maxlength="48">
+      <p class="fine" id="memberHint"></p>
+      <div id="choices" role="group" aria-label="选择好友"></div>
+      <p class="fine">创建后，成员可以看到彼此的昵称和设备标识。</p>
+      <p class="error" id="groupError" role="alert" hidden></p>
+      <button id="createGroup" type="submit" class="primary" disabled>创建群聊</button>
+    </form>
+  </dialog>
   <dialog id="settings" aria-labelledby="settingsTitle">
     <div class="line">
       <h2 id="settingsTitle">聊天设置</h2>
       <button type="button" class="icon" id="dismiss" aria-label="关闭"><svg aria-hidden="true"><use href="#close"/></svg></button>
     </div>
     <div id="details">
+      <section id="groupInfo" hidden>
+        <h3>群成员</h3>
+        <ul id="members"></ul>
+        <button id="leaveGroup" type="button" class="action danger"></button>
+      </section>
       <div class="line">
         <span>我的设备码</span>
         <button type="button" class="link" data-copy="myCode"><svg aria-hidden="true"><use href="#copy"/></svg>复制</button>
@@ -238,7 +275,7 @@
         <label for="nickname">昵称</label>
         <input id="nickname" type="text" spellcheck="false" placeholder="1 至 20 个字">
       </div>
-      <p id="profilePrivacy">好友码无法公开搜索。申请双方和好友可见昵称，信箱管理员可见昵称、设备码和好友关系。</p>
+      <p id="profilePrivacy">好友码无法公开搜索。申请双方和好友可见昵称，群成员可见昵称和设备标识。服务可见群名、成员、设备码和好友关系。</p>
       <button id="saveProfile" class="primary" type="submit">注册并加入信箱</button>
       <details id="otherMethods" hidden>
         <summary>更多选项</summary>
@@ -330,7 +367,7 @@
     <div id="removePane" hidden>
       <strong id="removeName" dir="auto"></strong>
       <output class="code" id="removePeer"></output>
-      <p>将解除双方好友关系，清除与此人的本机聊天记录并取消待发消息。如已直接配对同一设备，也会解除该配对。已发出的消息无法撤回。</p>
+      <p>将解除双方好友关系，清除与此人的本机聊天记录并取消待发消息。如已直接配对同一设备，也会解除该配对。你或对方创建的共同群聊会移除另一方。已发出的消息无法撤回。</p>
       <button type="button" id="doRemove" class="primary danger">删除好友</button>
       <button type="button" id="keepFriend" class="action">取消</button>
     </div>

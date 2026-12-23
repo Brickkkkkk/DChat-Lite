@@ -16,7 +16,7 @@
 
 将 `PROJECT_ID` 替换为自己有权管理的 Google Cloud 项目 ID，再把这段话交给 Agent。
 
-> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.7.1/DEPLOY.md 从 v0.7.1 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
+> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/DEPLOY.md 从 v0.8.0 标签为项目 PROJECT_ID 部署我的私有离线信箱。使用现有的 gcloud 登录和结算，区域选东京。只执行 deploy，验证健康检查。不要开通新结算、创建邀请、读取密钥、改客户端或把服务地址发到公开渠道。
 
 建议使用独立项目。需要已启用结算，且当前操作者有权限启用 API、管理项目 IAM 和服务账号、部署 Cloud Run 及创建数据库和密钥。部署脚本不会创建项目、绑定结算账号、切换 gcloud 用户或改变默认项目。
 
@@ -27,7 +27,7 @@
 可以使用 [Google Cloud Shell](https://shell.cloud.google.com/) 或装有新版 [Google Cloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk)、Python 3 和 Bash 的终端。在新目录中取固定版本。
 
 ```sh
-git clone --depth 1 --branch v0.7.1 https://github.com/Brickkkkkk/DeepChat.git
+git clone --depth 1 --branch v0.8.0 https://github.com/Brickkkkkk/DeepChat.git
 cd DeepChat
 PROJECT_ID=替换成你的项目ID
 ```
@@ -108,7 +108,7 @@ bash deploy/cloud.sh configure-email "$PROJECT_ID" asia-northeast1
 
 重复运行会替换两人名单，被移除的账号失去信箱访问权，历史绑定仍保留。服务按密钥生成地址标识，勿直接更换签发密钥或登录项目。名单限制的是 DeepChat 的访问，不能限制第三方直接调用 Firebase 的公开认证接口。请同时留意 [Firebase 发信配额](https://firebase.google.com/docs/auth/limits)。
 
-只把服务根地址私下交给另一位使用者。在原电脑先绑定尚未注册的邮箱，再登录新设备。每次在发起登录的设备上粘贴邮件中的完整原始链接，十分钟内完成。不要把链接转发给别人。好友和昵称按邮箱共享，消息只发往选中的设备。使用步骤见[账号与设备](USAGE.md)。
+只把服务根地址私下交给另一位使用者。在原电脑先绑定尚未注册的邮箱，再登录新设备。每次在发起登录的设备上粘贴邮件中的完整原始链接，十分钟内完成。不要把链接转发给别人。好友和昵称按邮箱共享，私信只发往选中的设备，群消息投递至其他群成员的可用设备。使用步骤见[账号与设备](USAGE.md)。
 
 ## 仅邀请模式下添加设备
 

@@ -2,9 +2,6 @@
 //! memory; restore pending texts and receipt IDs from the committed queue.
 use super::*;
 
-// A mailbox has at most 19 other members, plus an independent manual pair.
-const PARKED_LIMIT: usize = 20;
-
 impl Room {
     pub(super) fn mail_allowed(&self) -> bool {
         self.peer.is_some_and(|p| self.directory.allows_mail(&p))
@@ -15,21 +12,20 @@ impl Room {
     pub(super) fn finish_send(&mut self, peer: PublicKey, id: &str, status: &'static str) {
         if self.peer == Some(peer) {
             self.sending(id, status);
-        } else if let Some((_, messages)) = self.parked.iter_mut().find(|(pk, _)| *pk == peer) {
+        } else if let Some(messages) = self.parked.get_mut(&peer) {
             if let Some(m) = messages.iter_mut().find(|m| m.mine && m.id == id) {
                 m.status = status;
+                self.revision += 1;
             }
         }
     }
 
-    fn take_history(&mut self, peer: &PublicKey, snapshot: &Snapshot) -> VecDeque<Message> {
-        let mut history = self
-            .parked
-            .iter()
-            .position(|(pk, _)| pk == peer)
-            .and_then(|i| self.parked.remove(i))
-            .map(|(_, messages)| messages)
-            .unwrap_or_default();
+    pub(super) fn take_history(
+        &mut self,
+        peer: &PublicKey,
+        snapshot: &Snapshot,
+    ) -> VecDeque<Message> {
+        let mut history = self.parked.remove(peer).unwrap_or_default();
         // Pending items must match the durable queue, even if its file was
         // damaged or removed while this room was inactive.
         let mut pending = snapshot.pending.iter().peekable();
@@ -47,7 +43,7 @@ impl Room {
 impl Chat {
     // The authentication tag lets logout recognize our own cloud queues
     // before any sync, without keeping a plaintext index of friends.
-    fn room_name(&self, label: &str) -> String {
+    pub(super) fn room_name(&self, label: &str) -> String {
         let key = blake3::derive_key("dchat-lite/room-owner/v1", &self.secret.to_bytes());
         let tag = blake3::keyed_hash(&key, label.as_bytes());
         format!("room-{label}-{}", &tag.to_hex()[..32])
@@ -110,6 +106,9 @@ impl Chat {
     pub(super) fn switch_locked(&self, r: &mut Room, next: Option<PublicKey>) -> Result<()> {
         ensure!(next != Some(self.secret.public()), "不能与本机配对");
         if r.peer == next {
+            if r.active_group.take().is_some() {
+                r.revision += 1;
+            }
             return Ok(());
         }
         let (snapshot, error, messages) = if let Some(peer) = next {
@@ -125,17 +124,21 @@ impl Chat {
         r.drop_connection();
         if let Some(old) = r.peer {
             if !r.messages.is_empty() {
-                r.parked.push_back((old, std::mem::take(&mut r.messages)));
-                if r.parked.len() > PARKED_LIMIT {
-                    r.parked.pop_front();
-                }
+                // The validated directory bounds the total number of devices.
+                // Evicting a parked peer would silently discard unread messages.
+                r.parked.insert(old, std::mem::take(&mut r.messages));
             }
         }
         r.snapshot = snapshot;
         r.queue_error = error;
         r.messages = messages;
         r.peer = next;
+        r.active_group = None;
+        let next_check = r.cloud.next_check;
         r.cloud.contact_changed();
+        if r.directory.global_inbox() {
+            r.cloud.next_check = next_check;
+        }
         r.revision += 1;
         self.change.send_replace(next);
         Ok(())
@@ -153,7 +156,8 @@ impl Chat {
             r.messages.clear();
             self.switch_locked(r, None)?;
         }
-        r.parked.retain(|(pk, _)| *pk != peer);
+        r.parked.remove(&peer);
+        self.clear_inbox(r, &inbox::Target::Device(peer))?;
         r.revision += 1;
         if base {
             storage::remove(&self.dir).context("配对已移除，无法清除本机待发队列")?;

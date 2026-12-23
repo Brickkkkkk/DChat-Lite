@@ -1,6 +1,6 @@
 import { mailboxAddress, mobileSession, parseInvite, savedMailbox } from './session.js'
 
-// Private chats have their own session and DOM. Nothing in this screen needs
+// Human chats have their own session and DOM. Nothing in this screen needs
 // the computer pairing keys, agent messages or their navigation state.
 const panel = document.getElementById('friendPanel')
 const open = document.getElementById('openFriends')
@@ -9,12 +9,19 @@ const preset = __DEEPCHAT_DEFAULT_SERVICE__
 const stack = []
 const here = () => stack.at(-1)
 const rooms = new Map()
-const roomKey = ({ id, peer }) => id + ':' + peer
+const roomKey = ({ group, id, peer }) => group || id + ':' + peer
 const friend = id => directory?.friends.find(person => person.id === id)
-const connected = view => friend(view.id)?.devices.includes(view.peer)
+const groupById = id => directory?.groups?.find(group => group.id === id)
+const connected = view => view.group ? !!groupById(view.group) : friend(view.id)?.devices.includes(view.peer)
 const fingerprint = value => value.slice(0, 6) + '…' + value.slice(-6)
 let api, directory, ui, busy = false, polling = false, timer
-let generation = 0, address = preset
+let generation = 0, address = preset, order = 0
+let mailTimer, nextInbox = 0, nextDirectory = 0, skipped = 0
+const openCount = node('span', 'fc-badge')
+const agentCount = button('', () => open.click(), 'link fc-agent-unread')
+open.append(openCount)
+document.querySelector('#chat header').append(agentCount)
+openCount.hidden = agentCount.hidden = true
 
 function node(tag, className, text) {
   const item = document.createElement(tag)
@@ -79,6 +86,7 @@ function controls() {
   }
   if (ui.refresh && polling) ui.refresh.disabled = true
   if (ui.send) ui.send.disabled = busy || !connected(here()) || !ui.draft.value.trim()
+  ui.selection?.()
   ui.tick?.()
   // The first sign-in form is rendered while the saved session is loading.
   // Wait for that operation to settle before starting the single-use puzzle.
@@ -90,16 +98,18 @@ function controls() {
 }
 function setDirectory(data) {
   directory = data
-  const keep = new Set()
-  for (const item of data.friends) {
-    for (const peer of item.devices) keep.add(roomKey({ id: item.id, peer }))
-  }
-  for (const key of rooms.keys()) if (!keep.has(key)) rooms.delete(key)
+  nextDirectory = Date.now() + 90000
+  for (const [key, room] of rooms) if (!connected(room.route)) rooms.delete(key)
+  for (const item of api.restoreUnread()) deliver(item)
+  badges()
 }
 function forget() {
   generation++
   directory = null
   rooms.clear()
+  clearTimeout(mailTimer)
+  nextInbox = nextDirectory = skipped = 0
+  badges()
   api?.cancel()
 }
 function reset(message = '', error = false) {
@@ -116,21 +126,20 @@ function expired(error) {
   return ['not_enrolled', 'account_denied', 'email_required'].includes(error.code)
 }
 async function handleError(error, view) {
-  if (view.page === 'verify' && !view.link && ['code_locked', 'email_expired'].includes(error.code))
+  if (view?.page === 'verify' && !view.link && ['code_locked', 'email_expired'].includes(error.code))
     view.blocked = true
   if (expired(error) && !api?.url) {
     forget()
     reset(error.message, true)
     return
   }
-  if (view.page === 'chat' && ['not_friends', 'peer_not_enrolled', 'request_changed'].includes(error.code)) {
-    rooms.delete(roomKey(view))
+  if (!view) return
+  if (view.page === 'chat' && ['not_friends', 'peer_not_enrolled', 'request_changed', 'not_member', 'group_changed'].includes(error.code)) {
     if (view !== here()) {
       if (here()?.page === 'home' && !busy) refresh()
       return
     }
-    directory = null
-    controls()
+    if (error.code !== 'group_changed') rooms.delete(roomKey(view))
     try { setDirectory(await api.call('directory')) }
     catch (e) {
       if (expired(e)) forget()
@@ -157,7 +166,9 @@ async function perform(job, progress = '正在处理…') {
     if (epoch === generation) await handleError(error, view)
   } finally {
     busy = false
+    if (directory?.groups && here()?.page === 'home' && !here().contacts) conversations()
     controls()
+    scheduleMail()
   }
 }
 function update(action, body, message) {
@@ -175,12 +186,16 @@ function refresh() {
     if (api.url) address = api.url
     if (api.url) setDirectory(await api.call('directory'))
     if (view === here()) paint()
-  }, '正在打开好友…')
+    showSkipped()
+  }, '正在更新…')
 }
 
 // Only numeric depth goes into Android's history. Pop events belonging to
 // this overlay must not close the original computer pairing sheet underneath.
 function push(page, data = {}) {
+  // A restored WebView can keep the previous overlay's history entry while
+  // its in-memory stack is empty. Back must still reach the agent screen.
+  if (!stack.length && Number.isInteger(history.state?.deepChatFriends)) history.replaceState(null, '')
   history.pushState({ deepChatFriends: stack.length }, '')
   stack.push({ page, ...data })
   paint()
@@ -215,7 +230,6 @@ open.onclick = () => {
   if (busy || here()) return
   phone.inert = true
   panel.hidden = false
-  directory = null
   push('home', { loadCaptcha: true })
   if (!api || api.url) refresh()
 }
@@ -269,8 +283,12 @@ function paint() {
   else if (view.page === 'devices') devices()
   else if (view.page === 'confirm') confirmation(view)
   else if (view.page === 'choose') choose(view)
+  else if (view.page === 'create') createGroup()
+  else if (view.page === 'members') members(view)
   else if (view.page === 'chat') chat(view)
+  else if (directory.groups) home(view)
   else book()
+  badges()
   controls()
 }
 
@@ -483,7 +501,7 @@ function finishLogin(name, credential) {
     generation++
     rooms.clear()
     setDirectory(data)
-    reset('已登录')
+    reset()
   }, '正在验证…')
 }
 
@@ -535,10 +553,197 @@ function verifyLink() {
     node('code', 'fc-code', address), box, hint('未收到邮件？请检查垃圾邮件，或取消后再试。'))
 }
 
+// Only a count is exposed on the separate computer/agent screens.
+function badge(el, count) {
+  if (!el) return
+  el.hidden = !count
+  const caption = count > 99 ? '99+' : count ? String(count) : ''
+  if (el.textContent !== caption) el.textContent = caption
+  el.setAttribute('aria-label', count + ' 条未读')
+}
+function badges() {
+  let count = 0
+  for (const room of rooms.values()) count += room.unread
+  badge(openCount, count)
+  badge(agentCount, count)
+  if (!directory?.groups || !ui) return
+  if (!ui.unread) {
+    ui.unread = button('', () => reset(), 'fc-badge fc-shortcut')
+    ui.unread.setAttribute('aria-live', 'polite')
+    ui.back.after(ui.unread)
+  }
+  badge(ui.unread, count)
+}
+function home(view) {
+  const tabs = node('nav', 'fc-tabs')
+  tabs.setAttribute('aria-label', '聊天导航')
+  const tab = (label, contacts) => {
+    const b = button(label, () => {
+      if (!!view.contacts === contacts) return
+      view.contacts = contacts
+      paint()
+    }, '')
+    b.setAttribute('aria-pressed', String(!!view.contacts === contacts))
+    return b
+  }
+  const messages = tab('会话', false), contacts = tab('好友', true)
+  ui.unread = node('span', 'fc-badge')
+  ui.unread.setAttribute('aria-live', 'polite')
+  messages.append(ui.unread)
+  if (directory.incoming.length) {
+    const requests = node('span', 'fc-badge')
+    badge(requests, directory.incoming.length)
+    contacts.append(requests)
+  }
+  tabs.append(messages, contacts)
+  ui.heading.replaceChildren(tabs)
+  ui.header.append(button('发起群聊', () => push('create')))
+  ui.refresh = icon('sync', '刷新会话和好友', () => receive(true))
+  ui.header.append(ui.refresh)
+  if (view.contacts) book()
+  else conversations()
+}
+
+function conversations() {
+  const rows = []
+  const active = new Set()
+  for (const room of rooms.values()) {
+    const { route, messages, unread, order } = room
+    if (!connected(route)) continue
+    active.add(route.group || route.id)
+    rows.push({ route, latest: messages.at(-1), unread, order })
+  }
+  for (const { id } of directory.groups) {
+    if (!active.has(id)) rows.push({ route: { group: id } })
+  }
+  for (const { id, devices } of directory.friends) {
+    if (!active.has(id) && devices.length) rows.push({ route: { id, peer: devices.length === 1 ? devices[0] : null } })
+  }
+  rows.sort((a, b) => (b.order || 0) - (a.order || 0))
+  ui.body.classList.add('fc-threads')
+  const list = node('ul', 'fc-people')
+  list.setAttribute('aria-label', '会话列表')
+  for (const { route, latest, unread } of rows) {
+    const { group, id, peer } = route
+    const target = group ? groupById(group) : friend(id)
+    const line = node('li')
+    const row = button('', () => {
+      if (group || peer) push('chat', route)
+      else push('choose', { id })
+    }, 'fc-person fc-thread')
+    const avatar = node('span', 'fc-avatar' + (group ? ' fc-group' : ''), group ? '群' : Array.from(target.name)[0])
+    avatar.setAttribute('aria-hidden', 'true')
+    const text = node('span', 'title')
+    const heading = node('span', 'row')
+    heading.append(node('bdi', '', target.name))
+    if (group) heading.append(node('small', '', target.members.length + ' 人'))
+    else if (target.devices.length > 1 && peer) heading.append(node('small', '', '设备 ' + (target.devices.indexOf(peer) + 1)))
+    const preview = latest
+      ? (latest.mine ? '我 · ' : group ? latest.sender + ' · ' : '') + latest.text
+      : group ? '进入群聊' : peer ? '开始聊天' : '选择聊天设备'
+    const summary = node('small', 'fc-preview', preview)
+    summary.dir = 'auto'
+    text.append(heading, summary)
+    const meta = node('span', 'fc-meta')
+    if (latest) meta.append(node('time', '', clock.format(new Date(latest.at))))
+    if (unread) {
+      const marker = node('span', 'fc-badge')
+      badge(marker, unread)
+      meta.append(marker)
+    }
+    row.append(avatar, text, meta)
+    line.append(row)
+    list.append(line)
+  }
+  ui.body.replaceChildren(list)
+  if (!rows.length) {
+    const empty = node('div', 'fc-empty')
+    empty.append(node('h3', '', '暂无会话'), hint(directory.incoming.length
+      ? '有人向你发来好友申请。'
+      : '和好友互换好友码，开始第一段对话。'),
+      button(directory.incoming.length ? '查看申请' : '添加好友', () => push(directory.incoming.length ? 'requests' : 'add')))
+    ui.body.append(empty)
+  }
+}
+
+function createGroup() {
+  ui.title.textContent = '发起群聊'
+  const choices = directory.friends
+  if (choices.length < 2) {
+    ui.body.append(hint('至少需要两位好友才能发起群聊。'), button('添加好友', () => push('add')))
+    return
+  }
+  const selected = new Map()
+  const box = form(() => {
+    const name = input.value.trim()
+    if (!name || Array.from(name).length > 24) return notice('群名需要 1 至 24 个字。', true)
+    if (selected.size < 2 || selected.size > 7) return notice('请选择 2 至 7 位好友。', true)
+    if ([...selected].some(([id, peer]) => friend(id)?.peer !== peer))
+      return notice('好友列表已变化，请返回重新选择。', true)
+    perform(async view => {
+      const data = await api.call('group_create', { name, peers: [...selected.values()] })
+      setDirectory(data)
+      if (view !== here()) return
+      if (!groupById(data.group)) return reset('群聊已创建')
+      stack[stack.length - 1] = { page: 'chat', group: data.group }
+      stack[0].contacts = false
+      paint()
+    }, '正在创建群聊…')
+  })
+  const input = field(box, '群名', '输入群聊名称')
+  input.required = true
+  input.maxLength = 48
+  const submit = submitButton('创建群聊', 'link')
+  submit.setAttribute('form', 'fc-create')
+  box.id = 'fc-create'
+  ui.header.append(submit)
+  const selectedCount = hint('')
+  const checkboxes = []
+  const selection = () => {
+    selectedCount.textContent = '选择 2–7 位好友 · 已选 ' + selected.size
+    submit.disabled = busy || selected.size < 2 || !input.value.trim()
+    for (const cb of checkboxes) cb.disabled = busy || (!cb.checked && selected.size >= 7)
+  }
+  input.oninput = selection
+  ui.selection = selection
+  box.append(selectedCount)
+  for (const { name, id, peer } of choices) {
+    const label = node('label', 'row fc-line fc-check')
+    const cb = node('input')
+    cb.type = 'checkbox'
+    cb.onchange = () => {
+      if (cb.checked) selected.set(id, peer)
+      else selected.delete(id)
+      selection()
+    }
+    checkboxes.push(cb)
+    label.append(node('bdi', '', name), cb)
+    box.append(label)
+  }
+  ui.body.append(box)
+}
+
+function members({ group }) {
+  const info = groupById(group)
+  if (!info) return reset('群聊已解散或你已退出。')
+  ui.title.textContent = '群成员 · ' + info.members.length
+  for (const person of info.members) {
+    const row = node('div', 'row fc-line')
+    row.append(node('bdi', '', person.name))
+    if (person.devices.includes(api.device)) row.append(node('small', '', info.owner ? '我 · 群主' : '我'))
+    ui.body.append(row)
+  }
+  const action = info.owner ? 'dissolve' : 'quit'
+  ui.body.append(button(info.owner ? '解散群聊' : '退出群聊',
+    () => push('confirm', { action, group, name: info.name }), 'danger fc-wide'))
+}
+
 function book() {
   const { me, friends, incoming, outgoing } = directory
-  ui.title.textContent = '我的好友 · ' + friends.length
-  ui.header.append(icon('sync', '刷新好友和申请', refresh))
+  if (!directory.groups) {
+    ui.title.textContent = '我的好友 · ' + friends.length
+    ui.header.append(icon('sync', '刷新好友和申请', refresh))
+  }
   const profile = node('div', 'fc-card')
   const row = node('div', 'row')
   row.append(node('bdi', '', me.name), button('我的设备', () => push('devices')))
@@ -641,7 +846,7 @@ function devices() {
   nickname.value = directory.me.name
   box.append(submitButton('修改', 'solid'))
   ui.body.append(box, node('h3', 'fc-label', '已登录的设备 · ' + directory.devices.length),
-    hint('用同一邮箱登录其他设备即可同步昵称和好友。消息只发到选中的设备。'))
+    hint('私聊只发到选中的设备。群消息会发到其他成员的所有登录设备。'))
   if (api.url !== preset) ui.body.append(hint('其他设备也需要使用以下服务。'), node('code', 'fc-code', api.url))
   directory.devices.forEach((peer, i) => {
     const owner = peer === api.device
@@ -650,21 +855,26 @@ function devices() {
   })
   ui.body.append(button('退出本机', () => push('confirm', { action: 'logout', peer: api.device }), 'danger fc-wide'))
 }
-function confirmation({ action, id, peer, name }) {
+function confirmation({ action, id, peer, group, name }) {
   const [title, text, label] = {
+    dissolve: ['解散群聊？', '所有成员都将退出该群，已送达的消息无法撤回。', '确认解散'],
+    quit: ['退出群聊？', '本机将清除此群的聊天记录和未读消息。', '确认退出'],
     remove: ['删除好友？', '这会解除双方的好友关系并清除手机上的聊天记录。已发出的消息无法撤回。', '删除好友'],
     revoke: ['让这台设备退出？', '请核对设备码。退出不会远程清除设备上已有的消息。', '确认退出'],
-    logout: ['退出本机？', '这会清除手机中的好友私聊记录。账号、好友、其他设备和电脑上的 AI 配对均保留。', '退出本机']
+    logout: ['退出本机？', '这会清除手机中的会话和未读消息。账号、好友、其他设备和电脑上的 AI 配对均保留。', '退出本机']
   }[action]
   ui.title.textContent = title
   if (name) ui.body.append(node('bdi', '', name))
-  ui.body.append(node('code', 'fc-code', peer), hint(text), button(label, () => {
+  if (peer) ui.body.append(node('code', 'fc-code', peer))
+  ui.body.append(hint(text), button(label, () => {
     if (action === 'logout') {
       perform(async () => {
         await api.logout()
         forget()
         reset('本机已退出')
       })
+    } else if (group && groupById(group)?.owner === (action === 'dissolve')) {
+      update('group_leave', { group }, action === 'dissolve' ? '群聊已解散' : '已退出群聊')
     } else if (action === 'revoke' && peer !== api.device && directory.devices.includes(peer)) {
       update(action, { peer }, '该设备已退出')
     } else if (action === 'remove' && friend(id)?.peer === peer) {
@@ -693,77 +903,178 @@ function choose({ id }) {
 }
 
 const clock = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-function addMessages(view, items) {
-  const key = roomKey(view)
-  // The last reply may have already been acknowledged when the user reopens
-  // the panel. Keep it during revalidation only for an existing conversation.
-  if (!connected(view) && (directory || !rooms.has(key))) return
-  const prior = rooms.get(key) || []
-  const messages = [...prior, ...items].slice(-100)
-  rooms.set(key, messages)
-  // A completed poll may belong to a chat that was just closed. Keep its
-  // acknowledged messages, but never draw them over the new recipient.
-  if (here()?.page !== 'chat' || roomKey(here()) !== key) return
-  const feed = ui.body
-  const follow = !prior.length || items.some(item => item.mine) ||
-    feed.scrollHeight - feed.scrollTop - feed.clientHeight < 70
-  const bubbles = messages.map(item => {
+function atBottom(feed) {
+  return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60
+}
+function markVisible() {
+  const view = here()
+  if (view?.page !== 'chat' || document.hidden || !atBottom(ui.body)) return
+  const room = rooms.get(roomKey(view))
+  if (!room?.unread) return
+  try { api.markRead(view) }
+  catch (error) { return notice(error.message, true) }
+  room.unread = 0
+  ui.jump.hidden = true
+  badges()
+}
+function renderFeed(follow) {
+  const view = here(), feed = ui.body
+  const room = rooms.get(roomKey(view))
+  const bubbles = (room?.messages || []).map(item => {
     const bubble = node('div', item.mine ? 'bubble user' : 'bubble')
+    if (view.group && !item.mine) bubble.append(node('bdi', 'fc-sender', item.sender))
     const text = node('p', '', item.text)
     text.dir = 'auto'
-    bubble.append(text, node('time', '', clock.format(new Date(item.at)) + (item.mine ? ' · 已投递信箱' : '')))
+    bubble.append(text, node('time', '', clock.format(new Date(item.at)) + (item.mine ? ' · 已投递' : '')))
     return bubble
   })
   feed.replaceChildren(...bubbles)
-  if (!bubbles.length) feed.append(hint('发出第一条消息吧。对方打开与你的聊天时即可收取。'))
-  if (!items.length || follow) feed.scrollTop = feed.scrollHeight
+  if (!bubbles.length) feed.append(hint(view.group ? '和群里的朋友打个招呼吧。' : '发出第一条消息吧。'))
+  if (follow) feed.scrollTop = feed.scrollHeight
+  if (room?.unread) {
+    ui.jump.textContent = room.unread + ' 条新消息 ↓'
+    ui.jump.hidden = follow
+    markVisible()
+  }
 }
-async function receive() {
-  clearTimeout(timer)
+function addMessage(route, item) {
+  if (!connected(route)) return
+  const key = roomKey(route)
+  const room = rooms.get(key) || { route, messages: [], unread: 0 }
+  room.messages.push(item)
+  if (room.messages.length > 100) room.messages.shift()
+  room.order = ++order
+  if (!item.mine) room.unread++
+  rooms.set(key, room)
+  // A completed poll may belong to a chat that was just closed. Never
+  // draw its messages over the new recipient or mark that other chat read.
+  if (here()?.page === 'chat' && roomKey(here()) === key) renderFeed(item.mine || atBottom(ui.body))
+}
+function deliver(item) {
+  const { group, link: id, peer } = item
+  addMessage(group ? { group } : { id, peer }, item)
+}
+function showActivity() {
+  badges()
+  if (!busy && here()?.page === 'home' && directory?.groups && !here().contacts) conversations()
+}
+function showSkipped() {
+  if (!skipped || !ui || !directory) return
+  ui.pollError = true
+  notice('已跳过 ' + skipped + ' 条过期或无法验证的消息。', true)
+  skipped = 0
+}
+function scheduleMail() {
+  clearTimeout(mailTimer)
+  if (busy || polling || document.hidden || !api?.url || !directory) return
+  let due
+  if (directory.groups) due = Math.min(nextInbox, nextDirectory)
+  else if (here()?.page === 'chat' && connected(here())) due = nextInbox
+  else return
+  mailTimer = setTimeout(receive, Math.max(0, due - Date.now()))
+}
+function revalidateViews() {
+  if (!here()) return
   const view = here()
-  if (view?.page !== 'chat' || document.hidden || polling || !connected(view)) return
-  const epoch = generation
+  const chat = stack.find(item => item.page === 'chat')
+  if (chat && !connected(chat)) return reset('会话已变化，请重新选择。', true)
+  if (view.page === 'chat') showTitle(view)
+  else if (['home', 'choose', 'members', 'requests'].includes(view.page)) paint()
+}
+async function refreshDirectory() {
+  nextDirectory = Date.now() + 90000
+  setDirectory(await api.call('directory'))
+  revalidateViews()
+}
+async function receive(manual = false) {
+  clearTimeout(mailTimer)
+  if (busy || document.hidden || polling || !directory || !api?.url) return
+  const epoch = generation, view = here()
   polling = true
   controls()
   try {
-    const items = await api.poll(view.peer)
-    if (generation === epoch && items.length) addMessages(view, items)
-    if (view === here() && !busy && ui.pollError) {
+    if (directory.groups) {
+      if (Date.now() >= nextDirectory || (manual && view?.page === 'home')) {
+        await refreshDirectory()
+        if (generation !== epoch) return
+      }
+      if (directory.groups && (manual || Date.now() >= nextInbox)) {
+        nextInbox = Date.now() + 60000
+        // A newly added group/device may have sent a message since the last
+        // directory. Reuse the same inbox batch after one membership refresh.
+        const { items, full, skipped: invalid } = await api.inbox(nextDirectory - Date.now() < 85000 ? refreshDirectory : null)
+        if (generation !== epoch) return
+        skipped += invalid
+        for (const item of items) deliver(item)
+        showActivity()
+        if (full && ui) {
+          ui.pollError = true
+          return notice('未读消息已满，请先查看其他会话再刷新。', true)
+        }
+        if (skipped && !busy) return showSkipped()
+      }
+    } else if (view?.page === 'chat' && connected(view)) {
+      nextInbox = Date.now() + 60000
+      const items = await api.poll(view.peer)
+      if (generation === epoch) for (const item of items) addMessage(view, item)
+    }
+    if (view === here() && !busy && ui?.pollError) {
       ui.pollError = false
       notice()
     }
   } catch (error) {
     if (generation === epoch) {
-      if (view === here()) ui.pollError = true
-      await handleError(error, view)
+      if (error.code === 'daily_limit' || error.code === 'rate_limit') {
+        const retry = Date.now() + (error.code === 'daily_limit' ? 900000 : 90000)
+        nextInbox = nextDirectory = retry
+      }
+      if (expired(error) || (!busy && view === here() && ui)) {
+        if (ui) ui.pollError = true
+        await handleError(error, view)
+      }
     }
   } finally {
     polling = false
     controls()
-    if (!document.hidden && here()?.page === 'chat') timer = setTimeout(receive, view === here() ? 60000 : 0)
+    scheduleMail()
   }
 }
-function chat(view) {
-  if (!connected(view)) return reset('请重新选择好友设备。', true)
-  ui.title.textContent = friend(view.id).name
+function showTitle(view) {
+  const group = groupById(view.group)
+  ui.title.textContent = group ? group.name : friend(view.id).name
   ui.title.dir = 'auto'
-  ui.heading.append(node('small', '', fingerprint(view.peer)))
-  ui.refresh = icon('sync', '立即收取', receive)
+  ui.subtitle.textContent = group ? group.members.length + ' 人' : fingerprint(view.peer)
+}
+function chat(view) {
+  if (!connected(view)) return reset('会话已变化，请重新选择。', true)
+  ui.subtitle = node('small')
+  ui.heading.append(ui.subtitle)
+  showTitle(view)
+  if (view.group) ui.header.append(button('成员', () => push('members', { group: view.group })))
+  ui.refresh = icon('sync', '立即收取', () => receive(true))
   ui.header.append(ui.refresh)
-  const note = hint('仅收取当前对话 · 加密留言最多暂存 24 小时')
-  note.classList.add('fc-note')
-  ui.body.before(note)
+  if (!directory.groups) {
+    const note = hint('旧版服务 · 仅收取当前会话')
+    note.classList.add('fc-note')
+    ui.body.before(note)
+  }
   ui.body.classList.add('fc-feed')
   ui.body.setAttribute('role', 'log')
+  ui.body.onscroll = markVisible
+  ui.jump = button('', () => {
+    ui.body.scrollTop = ui.body.scrollHeight
+    markVisible()
+  }, 'link fc-jump')
+  ui.jump.hidden = true
   const box = form(() => {
     const text = draft.value.trim()
     if (!text || here() !== view || !connected(view)) return
     if (Array.from(text).length > 2000) return notice('每条消息最多 2,000 个字。', true)
     const original = draft.value
     perform(async () => {
-      const message = await api.send(view.peer, text)
-      addMessages(view, [message])
-      if (here() !== view) return
+      const message = view.group ? await api.sendGroup(view.group, text) : await api.send(view.peer, text)
+      addMessage(view, message)
+      if (here() !== view) return showActivity()
       if (draft.value === original) {
         draft.value = ''
         resize()
@@ -774,8 +1085,8 @@ function chat(view) {
   box.className = 'fc-compose'
   const draft = node('textarea')
   draft.rows = 1
-  draft.placeholder = '给好友留言…'
-  draft.setAttribute('aria-label', '给好友留言')
+  draft.placeholder = '发消息…'
+  draft.setAttribute('aria-label', view.group ? '给群聊发消息' : '给好友留言')
   draft.setAttribute('autocorrect', 'off')
   draft.spellcheck = false
   draft.autocapitalize = 'none'
@@ -789,20 +1100,28 @@ function chat(view) {
   ui.send = icon('up', '发送', null, 'solid')
   ui.send.type = 'submit'
   box.append(draft, ui.send)
-  panel.append(box)
-  addMessages(view, [])
-  receive()
+  panel.append(ui.jump, box)
+  renderFeed(true)
+  if (!directory.groups) {
+    nextInbox = 0
+    scheduleMail()
+  }
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     clearTimeout(timer)
+    clearTimeout(mailTimer)
     ui?.clearSecret?.()
   } else if (ui?.tick) ui.tick()
-  else if (here()?.page === 'chat') receive()
-  else if (here()?.page === 'home' && api?.url && !ui.body.querySelector('input')?.value) refresh()
+  else if (api?.url && directory) {
+    markVisible()
+    nextInbox = 0
+    scheduleMail()
+  } else if (here()?.page === 'home' && api?.url) refresh()
 })
 window.addEventListener('pagehide', () => {
   clearTimeout(timer)
+  clearTimeout(mailTimer)
   api?.cancel()
   ui?.clearSecret?.()
 })

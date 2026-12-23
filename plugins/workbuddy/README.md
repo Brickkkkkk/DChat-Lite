@@ -1,6 +1,6 @@
 # DeepChat · Windows WorkBuddy
 
-[下载 v0.7.1](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.1/DeepChat-WorkBuddy-Windows-x64.zip) · [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.1/SHA256SUMS) · [从旧版升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.7.1/INSTALL.md#从-dchat-lite-升级)
+[下载 v0.8.0](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/DeepChat-WorkBuddy-Windows-x64.zip) · [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/SHA256SUMS) · [从旧版升级](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/INSTALL.md#从-dchat-lite-升级)
 
 本包是含技能与 MCP 入口的本地插件市场。先将 `DeepChat-WorkBuddy-Windows-x64.zip` 完整解压到准备长期保留的目录。请选择一种安装方式。若要先试用，可双击 `Open-Windows.cmd`，再从 WorkBuddy 右栏的内置浏览器打开 http://127.0.0.1:17643/ 。
 
@@ -14,13 +14,13 @@ DeepChat 沿用 DChat Lite 的插件标识 `dchat-lite` 和设备配对。默认
 
 **邮箱登录 / 注册**　打开 DeepChat，输入邮箱和图中 **4 位数字**，获取邮件后在原设备输入 **6 位验证码**。首次验证成功自动注册。GitHub 正式安装包已连接公共试用服务，无需填写地址或邀请码。
 
-**登录后的首页**　「我的好友」会显示好友人数、你的好友码、申请和添加入口。新账号从 0 位好友开始。双方使用各自的邮箱注册，私下交换 16 位好友码，一方申请，另一方同意。同一邮箱在多台设备上登录只代表一个账号。支持分别与多位好友聊天，目前没有群聊。
+**登录后的首页**　「会话」按最近消息排序，私聊和群聊分别显示未读数。点「好友」查看自己的好友码，和朋友交换 16 位好友码，一方申请、另一方同意。点「建群」或「发起群聊」，选择 2 至 7 位好友，输入群名即可创建。
 
 公共试用服务有容量限制。已有账号继续使用原服务。需要连接自建服务时，在邮箱登录页展开「更多选项」，选择「使用自建服务」。
 
 旧版服务可在「更多选项」中选择邮件链接。未开通邮箱的邀请制信箱可选「仅用邀请注册单设备账号」。不要将邀请、验证码、链接或私信交给 AI。
 
-已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.7.1/USAGE.md)
+已有 v0.5 好友时，先在原电脑绑定邮箱，再登录安卓。昵称和好友会同步，消息和设备密钥各自保留。[使用与迁移](https://github.com/Brickkkkkk/DeepChat/blob/v0.8.0/USAGE.md)
 
 如不想经过 AI，在本目录用 PowerShell 运行 `& ".\plugins\dchat-lite\skills\dchat-lite\bin\dchat-lite.exe" start`，手动打开上述网址。仅当要关闭本机所有 DeepChat 入口时，把命令末尾的 `start` 换成 `stop`。卸载时在相应的插件、技能或连接器列表中移除。
 

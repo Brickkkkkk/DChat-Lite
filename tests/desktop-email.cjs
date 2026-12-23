@@ -22,6 +22,7 @@ async function test() {
     const url = 'https://demo.run.app', email = 'demo@example.org', captcha = 'a'.repeat(32)
     const directory = { me: null, friends: [], incoming: [], outgoing: [], synced: true }
     const state = { me: 'f'.repeat(64), directory, cloud: {} }
+    const history = new Map()
     const actions = []
     let badImage = true, session = 0
     await context.route('**/*', route => {
@@ -33,7 +34,7 @@ async function test() {
         }
         if (pathname === '/api/state') return route.fulfill({ json: state })
         if (pathname.startsWith('/api/contacts/')) {
-          const body = request.postDataJSON(), action = pathname.split('/').pop()
+          let body = request.postDataJSON(), action = pathname.split('/').pop()
           actions.push({ action, body })
           if (action === 'email_captcha') {
             const image = badImage ? Buffer.from('<svg/>').toString('base64') : captchaImage('0123')
@@ -57,9 +58,42 @@ async function test() {
             return route.fulfill({ json: {} })
           }
           if (action === 'refresh') return route.fulfill({ json: {} })
+          if (action === 'group_create') {
+            const group = { id: '9cd61cdc-903d-4126-a6f1-c41003296466', name: body.name, owner: true,
+              members: [{ peer: state.me, devices: [state.me], name: directory.me.name },
+                ...directory.friends.filter(f => body.peers.includes(f.peer))] }
+            directory.groups.push(group)
+            state.conversations.push({ group: group.id, at: 0, text: '', unread: 0, lastId: '' })
+            body = { group: group.id }
+          }
+          if (action === 'group_open' || action === 'group_create') {
+            directory.active = state.peer = null
+            state.activeGroup = body.group
+            state.messages = history.get(body.group) || []
+            return route.fulfill({ json: {} })
+          }
+          if (action === 'group_leave') {
+            directory.groups = directory.groups.filter(g => g.id !== body.group)
+            state.conversations = state.conversations.filter(r => r.group !== body.group)
+            state.activeGroup = null
+            state.messages = []
+            return route.fulfill({ json: {} })
+          }
+          if (action === 'group_send') {
+            const row = state.conversations.find(r => r.group === body.group)
+            Object.assign(row, { text: body.text, at: Date.now() })
+            state.messages.push({ mine: true, text: row.text, id: 'sent', at: row.at, status: 'queued' })
+            return route.fulfill({ json: {} })
+          }
+          if (action === 'read') {
+            const row = state.conversations.find(r => body.group ? r.group === body.group : r.peer === body.peer && r.link === body.link)
+            if (row?.lastId === body.lastId) row.unread = 0
+            return route.fulfill({ json: {} })
+          }
           if (action === 'open') {
             state.peer = body.peer
-            state.messages = []
+            state.activeGroup = null
+            state.messages = history.get(body.peer) || []
             directory.active = body.peer
             return route.fulfill({ json: {} })
           }
@@ -271,8 +305,110 @@ async function test() {
     await page.locator('#deviceList button').nth(1).click()
     await page.waitForSelector('#contacts', {state:'hidden'})
     assert.deepEqual(actions.at(-1), { action: 'open', body: { peer: 'c'.repeat(64), id: 'b'.repeat(32) } })
+    // New service. A selected room in a second window must not read anything here.
+    const [a, b] = directory.friends
+    const personal = f => ({ peer: f.peer, link: f.id, unread: 0, lastId: '', text: '', at: 0 })
+    const now = Date.now()
+    const message = (sender, id, text, at) => ({ sender, id, text, at, mine: false })
+    directory.groups = []
+    directory.incoming = []
+    state.conversations = [{ ...personal(a), at: now - 90000, text: '周末有空吗？' }]
+    history.set(a.peer, [message(a.peer, 'a1', '周末有空吗？', now - 90000)])
+    await page.reload()
+    await visible('rooms')
+    await click('newGroup')
+    await fill('groupName', '周末去看海')
+    const choices = page.locator('#choices input')
+    await choices.first().check()
+    assert(await page.isDisabled('#createGroup'))
+    await choices.nth(1).check()
+    await capture('create')
+    await click('createGroup')
+    await visible('chat')
+    assert.deepEqual(actions.at(-1), { action: 'group_create', body: { name: '周末去看海', peers: [a.peer, b.peer] } })
+    const group = state.activeGroup
+    await fill('draft', '周六 9 点出发？')
+    await click('send')
+    await page.waitForSelector('#messages .mine')
+    assert.deepEqual(actions.at(-1), { action: 'group_send', body: { group, text: '周六 9 点出发？' } })
+    await click('toList')
+    const room = name => page.locator('#rooms button .roomName bdi').filter({ hasText: name })
+    await room('小禾').click()
+    await visible('chat')
+    await fill('draft', '只给小禾的草稿')
+    const groupRow = state.conversations.find(r => r.group)
+    Object.assign(groupRow, { unread: 2, sender: b.peer, lastId: 'g2', text: '我来带咖啡吧', at: now + 3000 })
+    history.set(group, [message(a.peer, 'g1', '周六天气很好，记得带相机。', now),
+      message(b.peer, 'g2', groupRow.text, groupRow.at)])
+    state.conversations.push({ ...personal(b), unread: 1, lastId: 'b1', text: '那我们路上见！', at: now + 1000 })
+    history.set(b.peer, [message(b.peer, 'b1', '那我们路上见！', now + 1000)])
+    const update = () => page.evaluate(() => poll())
+    await update()
+    await visible('backBadge')
+    assert.equal(await page.textContent('#backBadge'), '3')
+    assert.equal(await page.inputValue('#draft'), '只给小禾的草稿')
+    assert.equal(await page.title(), '(3) DeepChat')
+    await click('toList')
+    await visible('rooms')
+    await page.clock.fastForward(3000)
+    assert.equal(actions.filter(x => x.action === 'read').length, 0)
+    assert.deepEqual(await page.locator('.roomName bdi').allTextContents(), ['周末去看海', '小林', '小禾'])
+    await capture('rooms')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.setViewportSize({ width: 300, height: 490 })
+    await capture('dark-rooms')
+    assert(await page.evaluate(() => document.querySelector('#setup').scrollWidth <= innerWidth))
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.setViewportSize({ width: 360, height: 610 })
+    await page.evaluate(() => { document.hasFocus = () => false })
+    await room('周末去看海').click()
+    await visible('chat')
+    assert.equal(await page.inputValue('#draft'), '')
+    assert.deepEqual(await page.locator('.sender').allTextContents(), ['小禾', '小林'])
+    await page.clock.fastForward(1000)
+    assert.equal(actions.filter(x => x.action === 'read').length, 0)
+    await click('options')
+    await page.evaluate(() => { document.hasFocus = () => true; window.dispatchEvent(new Event('focus')) })
+    await page.clock.fastForward(1000)
+    assert.equal(actions.filter(x => x.action === 'read').length, 0)
+    await click('dismiss')
+    await page.waitForFunction(() => document.getElementById('totalBadge').textContent === '1')
+    assert.deepEqual(actions.at(-1), { action: 'read', body: { group, lastId: 'g2' } })
+    await capture('group-chat')
+    await click('toList')
+    await room('小林').click()
+    await visible('chat')
+    await page.waitForFunction(() => document.title === 'DeepChat')
+    assert.deepEqual(actions.at(-1), { action: 'read', body: { peer: b.peer, link: b.id, lastId: 'b1' } })
+    // Reading older messages and covering the UI must not consume a new message.
+    state.messages = Array.from({ length: 40 }, (_, n) => message(b.peer, 'm' + n, '测试 ' + n, now + n))
+    await update()
+    await page.locator('#history').evaluate(n => { n.scrollTop = 0 })
+    const newest = message(b.peer, 'latest', '<img src=x onerror=alert()>', now + 5000)
+    state.messages.push(newest)
+    Object.assign(state.conversations.at(-1), { unread: 1, lastId: newest.id, text: newest.text, at: newest.at })
+    await update()
+    await visible('jump')
+    await page.clock.fastForward(1000)
+    await click('cover')
+    assert.equal(await page.title(), 'DeepChat')
+    assert.equal(await page.locator('#rooms li').count(), 0)
+    assert.equal(actions.filter(x => x.action === 'read').length, 2)
+    await click('restore')
+    await visible('rooms')
+    assert.equal(await page.textContent('#totalBadge'), '1')
+    await room('周末去看海').click()
+    await visible('chat')
+    await click('options')
+    assert.equal(await page.locator('#members li').count(), 3)
+    await click('leaveGroup')
+    assert.equal(await page.textContent('#proceed'), '确认解散')
+    await click('proceed')
+    await visible('rooms')
+    assert.equal(await room('周末去看海').count(), 0)
+    assert.equal(await page.locator('#rooms img').count(), 0)
     assert.deepEqual(errors, [])
-    console.log('Desktop email login passed (offline browser, simulated API).')
+    console.log('Desktop email, groups, unified conversations and unread tests passed (offline browser, simulated API).')
   } finally {
     await browser.close()
   }

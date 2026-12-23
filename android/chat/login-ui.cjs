@@ -23,6 +23,7 @@ function bundle(root, name, service) {
 
 async function run() {
   const { captchaImage } = await import('../../cloud/captcha.js')
+  const { deviceIdentity, newId } = await import('./messages.js')
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'deepchat-android-login-'))
   let browser
   try {
@@ -35,6 +36,9 @@ async function run() {
       offline: true, serviceWorkers: 'block', viewport: { width: 360, height: 640 }
     })
     const calls = [], errors = []
+    let phone, ready = false
+    const inbox = []
+    const identities = [1, 2, 3].map(seed => deviceIdentity(new Uint8Array(32).fill(seed)))
     let assets = configured
     let paired = false, directoryOffline = false
     const alice = { id: '00000000-0000-4000-8000-000000000001', name: '小青',
@@ -64,6 +68,7 @@ async function run() {
       calls.push({ origin, pathname, args })
       if (pathname === '/v1/email_login' && args.code !== '001234')
         return route.fulfill({ status: 403, headers, json: { error: 'code_invalid' } })
+      if (pathname === '/v1/email_login') phone = { device, box: args.box, keySig: args.keySig }
       if (pathname === '/v1/directory' && directoryOffline)
         return route.fulfill({ status: 503, headers, json: { error: 'unavailable' } })
       if (pathname === '/v1/request' && args.code === 'b'.repeat(16)) contacts.outgoing = [bob]
@@ -73,6 +78,41 @@ async function run() {
       }
       const directory = { me: { peer: device, name: '测试好友', code: 'a'.repeat(16) },
         devices: [device], ...contacts }
+      if (ready) {
+        const group = contacts.groups[0]
+        if (pathname === '/v1/group_create') {
+          assert.deepEqual(args.peers, [alice.peer, bob.peer])
+          assert.equal(args.name, '山间散步')
+          const id = newId()
+          contacts.groups.push({ id, name: args.name, owner: true,
+            members: [{ ...directory.me, devices: [device] }, alice, bob] })
+          return route.fulfill({ headers, json: { ...directory, group: id } })
+        }
+        if (pathname === '/v1/group_leave') {
+          assert.equal(args.group, group.id)
+          contacts.groups.length = 0
+          return route.fulfill({ headers, json: directory })
+        }
+        if (pathname === '/v1/group_keys') return route.fulfill({ headers, json: {
+          keys: identities.map(({ device: peer, box, keySig }) => ({ peer, box, keySig }))
+        } })
+        if (pathname === '/v1/group_send') {
+          assert.equal(args.packets.length, 3)
+          for (const recipient of identities) {
+            const { packet } = args.packets.find(p => p.peer === recipient.device)
+            assert.equal(recipient.open(device, { id: args.id, packet }, Date.now(), group.id).text, '明天见')
+          }
+          return route.fulfill({ headers, json: {} })
+        }
+        if (pathname === '/v1/inbox') return route.fulfill({ headers, json: { messages: inbox } })
+        if (pathname === '/v1/inbox_ack') {
+          for (const receipt of args.receipts) {
+            const i = inbox.findIndex(m => m.receipt === receipt)
+            if (i !== -1) inbox.splice(i, 1)
+          }
+          return route.fulfill({ headers, json: {} })
+        }
+      }
       const json = {
         '/v1/email_captcha': { image: captchaImage('0123'), captcha: 'c'.repeat(32) },
         '/v1/email_start': { method: 'code', challenge: 'b'.repeat(32) },
@@ -178,6 +218,113 @@ async function run() {
     assert.deepEqual(calls, [{ origin: custom, pathname: '/v1/directory', args: {} }])
     await button('我的设备').click()
     assert((await panel.innerText()).includes(custom))
+    // Modern service. Deliver messages before any conversation is opened.
+    ready = true
+    const [first, second, secondLaptop] = identities
+    alice.peer = first.device
+    alice.devices = [first.device]
+    bob.peer = second.device
+    bob.devices = [second.device, secondLaptop.device]
+    contacts.groups = []
+    const send = (from, route, text) => {
+      const packet = from.seal(phone.device, phone, text, Date.now(), route.group)
+      inbox.push({ receipt: newId(), peer: from.device, ...route, ...packet })
+    }
+    const stored = () => page.evaluate(() => JSON.stringify(localStorage))
+    send(first, { link: alice.id }, '下楼吃饭')
+    send(secondLaptop, { link: bob.id }, '刚到')
+    send(first, { link: alice.id }, '左边的桌子')
+    inbox.push({ peer: alice.peer, link: alice.id, receipt: newId(), id: newId(), packet: 'bad' })
+    calls.length = 0
+    await page.reload()
+    const threads = panel.getByRole('list', { name: '会话列表' })
+    const counts = async n => {
+      await panel.locator('.fc-tabs .fc-badge').first().getByText(new RegExp('^' + n + '$')).waitFor()
+    }
+    await counts(3)
+    await panel.getByText('已跳过 1 条过期或无法验证的消息。').waitFor()
+    assert.equal(await threads.locator('.fc-badge').count(), 2)
+    assert.deepEqual(calls.map(x => x.pathname), ['/v1/directory', '/v1/inbox', '/v1/inbox_ack'])
+    assert.doesNotMatch(await stored(), /下楼吃饭|左边的桌子|刚到/)
+    await fits()
+    await page.reload()
+    await counts(3)
+    await threads.getByText(alice.name).click()
+    await heading(alice.name).waitFor()
+    await panel.getByText('左边的桌子').waitFor()
+    await panel.locator('.fc-shortcut').getByText('1', { exact: true }).waitFor()
+    assert.doesNotMatch(await panel.innerText(), /刚到/)
+    send(secondLaptop, { link: bob.id }, '在楼下')
+    await button('立即收取').click()
+    await panel.locator('.fc-shortcut').getByText('2', { exact: true }).click()
+    await counts(2)
+    await threads.getByText(bob.name).click()
+    await heading(bob.name).waitFor()
+    await panel.getByText('在楼下').waitFor()
+    await panel.getByText('刚到').waitFor()
+    assert.equal(await panel.locator('.fc-shortcut').isVisible(), false)
+    await button('返回').click()
+    await button('发起群聊').click()
+    await panel.getByLabel('群名').fill('山间散步')
+    const choices = panel.getByRole('checkbox')
+    await choices.first().check()
+    assert(await button('创建群聊').isDisabled())
+    await choices.nth(1).check()
+    await fits()
+    await button('创建群聊').click()
+    await heading('山间散步').waitFor()
+    await panel.getByLabel('给群聊发消息').fill('明天见')
+    await button('发送').click()
+    await panel.getByText('明天见').waitFor()
+    const group = contacts.groups[0].id
+    send(first, { group }, '好呀')
+    send(second, { link: bob.id }, '几点见')
+    await button('立即收取').click()
+    await panel.getByText('好呀').waitFor()
+    assert.equal(await panel.locator('.fc-sender').innerText(), alice.name)
+    assert.doesNotMatch(await panel.innerText(), /几点见/)
+    await button('返回').click()
+    await counts(1)
+    await fits()
+    if (process.env.DEEPCHAT_UI_PREVIEW_DIR) {
+      await page.screenshot({ path: path.join(process.env.DEEPCHAT_UI_PREVIEW_DIR, 'android-threads.png') })
+    }
+    // Agent screens keep collecting human messages, without exposing text.
+    await button('返回').click()
+    await panel.waitFor({ state: 'hidden' })
+    await page.locator('#home').waitFor()
+    send(secondLaptop, { group }, '在哪集合')
+    const resume = hidden => page.evaluate(hide => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hide })
+      document.dispatchEvent(new Event('visibilitychange'))
+    }, hidden)
+    await resume(true)
+    await resume(false)
+    await page.locator('#openFriends .fc-badge').getByText('2', { exact: true }).waitFor()
+    assert.doesNotMatch(await page.locator('#phone').innerText(), /在哪集合/)
+    await page.locator('#openFriends').click()
+    await counts(2)
+    await threads.getByText('山间散步').click()
+    await panel.getByText('在哪集合').waitFor()
+    await page.setViewportSize({ width: 390, height: 744 })
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    await fits()
+    const composer = await panel.locator('.fc-compose').boundingBox()
+    assert(composer.y > 500 && composer.y + composer.height <= 744)
+    if (process.env.DEEPCHAT_UI_PREVIEW_DIR) {
+      await page.screenshot({ path: path.join(process.env.DEEPCHAT_UI_PREVIEW_DIR, 'android-group.png') })
+    }
+    await button('成员').click()
+    await heading('群成员 · 3').waitFor()
+    await button('解散群聊').click()
+    await button('确认解散').click()
+    await counts(1)
+    assert.doesNotMatch(await threads.innerText(), /山间散步/)
+    assert(!calls.some(x => x.pathname === '/v1/poll'))
+    await button('好友').click()
+    await button('我的设备').waitFor()
+    await fits()
     await page.evaluate(() => localStorage.removeItem('deepchat-friend-mailbox-v1'))
     calls.length = 0
     await page.reload()
@@ -199,7 +346,7 @@ async function run() {
     await button('服务设置').click()
     assert.equal(await panel.locator('input[type=url]').inputValue(), custom)
     assert.deepEqual(errors, [])
-    console.log('Offline Android login, contact list and conversation checks passed')
+    console.log('Offline Android login, contacts, groups, conversation list and unread checks passed')
   } finally {
     await browser?.close()
     fs.rmSync(root, { force: true, recursive: true })

@@ -22,6 +22,230 @@ let captchaId = '', captchaRevision = 0, loadingCaptcha = false, captchaTimer;
 let resendAt = 0, resendTimer;
 let contactMessage = '', contactIssue = '';
 
+const groupDialog = el('groupDialog');
+let group = '', showingChat = false, bookTab = 'rooms';
+let conversations = [], roomsVersion = '', previousUnread, reading = '', readTimer;
+function currentGroup() {
+  return group && directory.groups?.find(item => item.id === group);
+}
+function memberName(sender, room = currentGroup()) {
+  const person = room?.members.find(m => devicesOf(m).includes(sender));
+  if (!person) return '已退出群的成员';
+  const same = room.members.filter(m => m.name === person.name);
+  return same.length > 1 ? person.name + ' · ' + sender.slice(-5) : person.name;
+}
+function isCurrent(row) {
+  if (row.group) return row.group === group;
+  return peer && row.peer === peer && (row.link || '') === (directory.active ? chatFriend()?.id : '');
+}
+function badge(node, number) {
+  node.hidden = !number;
+  say(node, number > 99 ? '99+' : String(number));
+  node.setAttribute('aria-label', number + ' 条未读');
+}
+function viewing() {
+  return showingChat && ready && !covered && !document.hidden && document.hasFocus() &&
+    !dialog.open && !contacts.open && !groupDialog.open && historyPane.clientHeight > 0 && nearBottom();
+}
+// Delaying until paint keeps transient selections and background panels unread.
+// The service checks both the current room and the last received message ID.
+function scheduleRead() {
+  clearTimeout(readTimer);
+  const row = conversations.find(isCurrent);
+  if (!row?.unread || !row.lastId || !viewing()) return;
+  readTimer = setTimeout(async () => {
+    if (busy || reading || !viewing() || !isCurrent(row) || !transcript.some(m => m.id === row.lastId)) return;
+    const target = row.group ? { group: row.group } : { peer: row.peer, link: row.link || undefined };
+    reading = row.lastId;
+    try {
+      await request('contacts/read', { ...target, lastId: row.lastId });
+      lastVersion = '';
+    } catch {
+      // Keep the normal polling cadence on a stale read or failed disk write.
+      lastVersion = '';
+      return;
+    } finally {
+      reading = '';
+    }
+    if (!busy && !covered) poll();
+  }, 350);
+}
+function updateBadges() {
+  const total = conversations.reduce((sum, row) => sum + row.unread, 0);
+  const other = conversations.reduce((sum, row) => sum + (isCurrent(row) && viewing() ? 0 : row.unread), 0);
+  badge(el('totalBadge'), total);
+  badge(el('backBadge'), other);
+  document.title = total ? '(' + total + ') DeepChat' : 'DeepChat';
+  if (previousUnread !== undefined && total > previousUnread && other) toast('收到新消息');
+  previousUnread = total;
+  scheduleRead();
+}
+function openRoom(row) {
+  if (!ready || busy || directory.busy || covered) return;
+  if (row.group) {
+    write('contacts/group_open', { group: row.group }, () => showChat(row), 'homeError');
+  } else if (row.link) {
+    write('contacts/open', { peer: row.peer, id: row.link }, () => showChat(row), 'homeError');
+  } else if (isCurrent(row)) {
+    showChat(row);
+  } else {
+    write('contacts/back', {}, () => showChat(row), 'homeError');
+  }
+}
+function showChat(row) {
+  if (covered || !isCurrent(row)) return;
+  showingChat = true;
+  bookTab = 'rooms';
+  lastVersion = '';
+  poll();
+}
+function showList(tab = 'rooms') {
+  if (busy || covered) return;
+  if (!Array.isArray(directory.groups)) return;
+  showingChat = false;
+  bookTab = tab;
+  forgetView();
+  lastVersion = '';
+  poll();
+}
+function roomTime(ms) {
+  if (!ms) return '';
+  const day = new Date(ms), today = new Date();
+  if (day.toDateString() === today.toDateString()) return clock.format(day);
+  today.setDate(today.getDate() - 1);
+  if (day.toDateString() === today.toDateString()) return '昨天';
+  return (day.getMonth() + 1) + '月' + day.getDate() + '日';
+}
+function drawRooms(available) {
+  const groups = directory.groups || [];
+  const rows = available ? [...conversations] : [];
+  if (available) {
+    for (const item of groups) {
+      if (!rows.some(r => r.group === item.id)) rows.push({ group: item.id, unread: 0 });
+    }
+    if (peer && !directory.active && !rows.some(isCurrent)) rows.push({ peer, unread: 0 });
+  }
+  const list = available && bookTab === 'rooms';
+  el('tabs').hidden = !available;
+  el('rooms').hidden = !list;
+  el('noRooms').hidden = !list || rows.length > 0;
+  el('bookTools').hidden = el('homeList').hidden = list;
+  el('toRooms').setAttribute('aria-pressed', String(list));
+  el('toFriends').setAttribute('aria-pressed', String(!list));
+  el('newGroup').hidden = !Array.isArray(directory.groups);
+  el('quickAdd').hidden = !list;
+  el('getStarted').hidden = list;
+  el('togglePair').hidden ||= list;
+  el('pairForm').hidden ||= list;
+  if (list) el('homeEmpty').hidden = el('homeShare').hidden = true;
+  say(el('startChat'), directory.friends.length ? '从好友发起聊天' : '添加第一位好友');
+  const signature = JSON.stringify([rows, groups, directory.friends, new Date().toDateString()]);
+  if (signature === roomsVersion) return;
+  roomsVersion = signature;
+  const fragment = document.createDocumentFragment();
+  for (const item of rows.sort((a, b) => (b.at || 0) - (a.at || 0))) {
+    const room = item.group && groups.find(r => r.id === item.group);
+    const friend = item.link && directory.friends.find(p => p.id === item.link && devicesOf(p).includes(item.peer));
+    if (item.group && !room || item.link && !friend) continue;
+    const name = room?.name || friend?.name || '设备配对';
+    const suffix = room ? room.members.length + ' 人' : !friend ? item.peer.slice(-5) :
+      devicesOf(friend).length === 1 ? '' : '设备 ' + (devicesOf(friend).indexOf(item.peer) + 1);
+    const button = textNode('button', 'room', '');
+    button.type = 'button';
+    button.onclick = () => openRoom(item);
+    const initials = Array.from(name);
+    const avatar = textNode('span', 'avatar', initials.length === 2 && /^[\u3400-\u9fff]{2}$/.test(name) ? name : initials[0]);
+    if (room) {
+      avatar.classList.add('groupAvatar');
+      avatar.replaceChildren(el('newGroup').querySelector('svg').cloneNode(true));
+    }
+    avatar.setAttribute('aria-hidden', 'true');
+    const detail = textNode('span', 'roomDetail', '');
+    const title = textNode('span', 'roomName', '');
+    title.append(textNode('bdi', '', name), textNode('small', '', suffix));
+    const from = room && item.sender ? memberName(item.sender, room) + ' · ' : '';
+    const preview = item.text ? from + item.text : room ? '群聊已创建' : '开始聊天';
+    detail.append(title, textNode('bdi', 'preview', preview));
+    const meta = textNode('span', 'roomMeta', '');
+    const count = textNode('span', 'badge', '');
+    badge(count, item.unread);
+    meta.append(textNode('time', '', roomTime(item.at)), count);
+    button.append(avatar, detail, meta);
+    const li = document.createElement('li');
+    li.append(button);
+    fragment.append(li);
+  }
+  el('rooms').replaceChildren(fragment);
+}
+el('toList').onclick = el('toRooms').onclick = () => showList();
+el('toFriends').onclick = () => showList('friends');
+el('quickAdd').onclick = () => el('homeAdd').click();
+el('startChat').onclick = () => directory.friends.length ? showList('friends') : el('homeAdd').click();
+function groupControls() {
+  const choices = [...el('choices').querySelectorAll('input')];
+  const count = choices.filter(n => n.checked).length;
+  const length = Array.from(el('groupName').value.trim()).length;
+  for (const choice of choices) choice.disabled = busy || (count >= 7 && !choice.checked);
+  el('groupName').disabled = busy;
+  el('cancelGroup').disabled = busy;
+  el('createGroup').disabled = !ready || busy || directory.busy || count < 2 || count > 7 || !length || length > 24;
+  say(el('memberHint'), length > 24 ? '群名称最多 24 个字' : choices.length < 2 ? '至少需要两位有登录设备的好友' :
+    '选择 2 至 7 位好友 · 已选 ' + count);
+}
+el('newGroup').onclick = () => {
+  if (!ready || busy || covered || !directory.me) return;
+  el('groupName').value = '';
+  error('groupError');
+  el('choices').replaceChildren();
+  for (const friend of directory.friends.filter(f => devicesOf(f).length)) {
+    const label = textNode('label', 'choice', '');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = friend.peer;
+    box.dataset.link = friend.id;
+    label.append(box, textNode('bdi', '', friend.name), textNode('small', '', friend.peer.slice(-5)));
+    el('choices').append(label);
+  }
+  groupControls();
+  groupDialog.showModal();
+  el('groupName').focus();
+};
+el('groupForm').oninput = groupControls;
+el('cancelGroup').onclick = () => groupDialog.close();
+groupDialog.onclose = () => {
+  el('choices').replaceChildren();
+  el('groupName').value = '';
+};
+el('groupForm').onsubmit = e => {
+  e.preventDefault();
+  if (el('createGroup').disabled || !groupDialog.open) return;
+  const chosen = [...el('choices').querySelectorAll('input:checked')];
+  if (chosen.some(n => !directory.friends.some(f => f.peer === n.value && f.id === n.dataset.link))) {
+    return error('groupError', '好友列表已更新，请重新选择。');
+  }
+  const name = el('groupName').value.trim();
+  const peers = chosen.map(n => n.value);
+  write('contacts/group_create', { name, peers }, () => {
+    groupDialog.close();
+    if (currentGroup()?.name === name) showChat({ group });
+  }, 'groupError');
+};
+function groupDetails() {
+  const room = showingChat && currentGroup();
+  el('groupInfo').hidden = !room;
+  el('members').replaceChildren();
+  if (!room) return;
+  say(el('leaveGroup'), room.owner ? '解散群聊' : '退出群聊');
+  for (const member of room.members) {
+    const li = textNode('li', '', '');
+    li.append(textNode('bdi', '', member.name), textNode('small', '', devicesOf(member).includes(me) ? '我' : member.peer.slice(-5)));
+    el('members').append(li);
+  }
+}
+el('leaveGroup').onclick = () => confirmAction(currentGroup()?.owner ? 'dissolve' : 'leaveGroup');
+for (const modal of [dialog, contacts, groupDialog]) modal.addEventListener('close', scheduleRead);
+window.addEventListener('focus', scheduleRead);
+
 function say(node, value) {
   if (node.textContent !== value) node.textContent = value;
 }
@@ -54,7 +278,9 @@ async function request(path, body) {
 
 function controls() {
   el('pair').disabled = !ready || busy || !el('theirs').value.trim();
-  el('send').disabled = !ready || !peer || busy || !draft.value.trim() ||
+  el('toList').disabled = busy;
+  if (groupDialog.open) groupControls();
+  el('send').disabled = !ready || !showingChat || (!peer && !currentGroup()) || busy || !draft.value.trim() ||
     Array.from(draft.value.trim()).length > maxChars;
   el('proceed').disabled = busy || !ready || (checking && pending?.startsWith('cloud/')) ||
     (pending === 'cloud/leave' && directory.busy);
@@ -66,10 +292,10 @@ function controls() {
   }
   el('leave').disabled = !ready || busy || checking || directory.busy;
   el('invite').disabled = !ready || busy || checking || directory.emailPending;
-  el('checkMail').disabled = !ready || busy || checking;
+  el('refreshInbox').disabled = el('checkMail').disabled = !ready || busy || checking;
   el('mailboxLogin').disabled = !ready || busy;
   if (contacts.open) contactControls();
-  draft.placeholder = online ? '写消息…' : usesMailbox() ? '写离线留言…' : '写消息，连接后自动发送…';
+  draft.placeholder = group ? '写群消息…' : online ? '写消息…' : usesMailbox() ? '写离线留言…' : '写消息，连接后自动发送…';
 }
 function resizeDraft() {
   draft.style.height = 'auto';
@@ -131,6 +357,7 @@ function draw(items) {
       cancel.onclick = () => write('cancel', body, () => toast('已取消本机待发'), 'sendError');
       meta.append(cancel);
     }
+    if (group && !m.mine) row.append(textNode('bdi', 'sender', memberName(m.sender)));
     row.append(bubble, meta);
     fragment.append(row);
   }
@@ -178,7 +405,7 @@ function updateMailbox(cloud) {
   checking = Boolean(cloud?.busy);
   el('joinPane').hidden = Boolean(url);
   el('joinedPane').hidden = !url;
-  el('checkMail').hidden = !peer || !usesMailbox();
+  el('checkMail').hidden = !Array.isArray(directory.groups) && (!peer || !usesMailbox());
   say(el('mailboxHost'), url.replace(/^https:\/\//, ''));
   say(el('mailboxMode'), url ? '已加入' : '未启用');
   say(el('leave'), emailAccount() || directory.revoked ? '退出本机' : '退出信箱');
@@ -190,7 +417,16 @@ function updateMailbox(cloud) {
 function refresh(data) {
   ready = true;
   const next = data.directory || { me: null, friends: [], incoming: [], outgoing: [] };
-  const changed = me !== data.me || peer !== (data.peer || '') || directory.active !== next.active;
+  const accountChanged = me !== data.me || directory.me?.code !== next.me?.code || mailboxUrl !== (data.cloud?.url || '');
+  const changed = accountChanged || peer !== (data.peer || '') || directory.active !== next.active ||
+    group !== (data.activeGroup || '');
+  if (accountChanged) {
+    groupDialog.close();
+    previousUnread = undefined;
+    bookTab = 'rooms';
+  }
+  const unified = Boolean(next.me && !next.revoked && Array.isArray(next.groups));
+  conversations = data.conversations || [];
   if (me && (me !== data.me || (!busy && mailboxUrl !== (data.cloud?.url || '')))) closeContacts();
   if (directory.emailSession !== next.emailSession) {
     const remaining = next.emailResendInMs;
@@ -216,6 +452,10 @@ function refresh(data) {
   if (changed) {
     me = data.me;
     peer = data.peer || '';
+    group = data.activeGroup || '';
+    // Another plugin may have switched the shared service. Never redirect an
+    // existing draft or acknowledge a room this window did not choose.
+    showingChat = !unified && Boolean(peer);
     closeSettings();
     draft.value = el('theirs').value = '';
     error('sendError');
@@ -227,37 +467,48 @@ function refresh(data) {
   drawHome();
   updateContacts();
   el('startup').hidden = true;
-  el('setup').hidden = Boolean(peer);
-  el('chat').hidden = !peer;
+  el('setup').hidden = showingChat;
+  el('chat').hidden = !showingChat;
+  el('toList').hidden = !showingChat || !unified;
+  el('friends').hidden = unified && !showingChat;
+  el('refreshInbox').hidden = !unified || showingChat;
   el('options').hidden = false;
-  el('peerDetails').hidden = el('clear').hidden = !peer;
-  el('unpair').hidden = !peer || Boolean(directory.active);
+  el('clear').hidden = !showingChat;
+  el('peerDetails').hidden = !peer || !showingChat;
+  el('unpair').hidden = !peer || Boolean(directory.active) || !showingChat;
+  groupDetails();
   say(el('mine'), me);
   say(el('myCode'), me);
   say(el('peerCode'), peer);
   const selected = directory.active && chatFriend();
-  say(el('title'), selected?.name || 'DeepChat');
-  const label = peer ? (online ? '在线' : '未连接') + ' · ' +
-    peer.slice(0, 4) + '…' + peer.slice(-4) : '消息与好友';
-  say(connection, label + (usesMailbox() ? ' · 已加入信箱' : ''));
-  connection.classList.toggle('online', online);
-  if (peer) {
+  const room = currentGroup();
+  say(el('title'), showingChat ? room?.name || selected?.name || '设备配对' : 'DeepChat');
+  const label = room ? '群聊 · ' + room.members.length + ' 人' :
+    (online ? '在线' : usesMailbox() ? '可留言' : '未连接') + ' · ' + peer.slice(0, 4) + '…' + peer.slice(-4);
+  say(connection, showingChat ? label : unified ? directory.me.name : '消息与好友');
+  connection.classList.toggle('online', showingChat && online);
+  if (showingChat) {
     const items = data.messages;
-    updateOutbox(data.pendingCount, data.queueError);
+    updateOutbox(group ? 0 : data.pendingCount, group ? '' : data.queueError);
     el('empty').hidden = items.length > 0;
-    if (!items.length) {
+    if (!items.length && room) {
+      say(el('emptyTitle'), '群聊已创建');
+      say(el('emptyHint'), '发一条消息，和大家打个招呼。');
+      el('showCode').hidden = true;
+    } else if (!items.length) {
       say(el('emptyTitle'), online ? '已连接' : mailboxUrl ? '对方暂未连接' : '可以先写消息');
       say(el('emptyHint'), online ? '发出第一条消息吧。' : directory.me && usesMailbox()
-        ? '可以留一条加密消息，对方打开与你的聊天时即可收取。'
+        ? '可以先留言，对方上线后即可收取。'
         : directory.me ? '当前是直接配对，消息会在连上后自动发送。互加好友后也可离线留言。'
         : mailboxUrl ? '双方都加入同一信箱后，可以给对方留言。'
         : '请让对方也填入你的设备码。消息会加密保存在本机，两边打开私聊页并连上后自动发送。');
       el('showCode').hidden = online || Boolean(directory.active);
     }
-    if (changed) resizeDraft();
+    if (changed || !transcript.length) resizeDraft();
     draw(items);
   }
   controls();
+  updateBadges();
   if (firstScreen) {
     firstScreen = false;
     if (!peer && !mailboxUrl && !directory.me && presetService() && !covered && !contacts.open) {
@@ -302,8 +553,8 @@ async function write(op, body, done, errorBox) {
   error(errorBox);
   const cancelButtons = el('messages').querySelectorAll('.cancelSend');
   for (const button of cancelButtons) button.disabled = true;
-  if (op === 'send') {
-    say(el('sending'), online ? '正在发送…' : usesMailbox() ? '正在投递到信箱…' : '正在保存到本机…');
+  if (op === 'send' || op === 'contacts/group_send') {
+    say(el('sending'), group ? '正在发送…' : online ? '正在发送…' : usesMailbox() ? '正在投递到信箱…' : '正在保存到本机…');
     el('sending').hidden = false;
   }
   controls();
@@ -311,7 +562,7 @@ async function write(op, body, done, errorBox) {
     await request(op, body);
     // Keep the composer locked until the selected room is confirmed locally.
     // An earlier poll, or a click from a second pane, must not pick the recipient.
-    if (op.startsWith('contacts/') || op === 'cloud/leave') {
+    if (op.startsWith('contacts/') || op === 'cloud/leave' || op === 'pair') {
       lastVersion = '';
       if (covered) return;
       try {
@@ -326,16 +577,16 @@ async function write(op, body, done, errorBox) {
     }
     done();
   } catch (e) {
-    if (op.startsWith('cloud/')) confirmAction();
+    if (op.startsWith('cloud/') && dialog.open) confirmAction();
     const msg = e.name === 'Error' ? e.message :
       (op === 'send' ? '未确认送达，请核对记录后再发送。' : '未能确认结果，请稍后重试。');
-    if (op.startsWith('contacts/')) {
+    if (op.startsWith('contacts/') && contacts.open) {
       contactIssue = msg;
       contactMessage = '';
       contacts.scrollTop = 0;
     }
     error(errorBox, msg);
-    if (op.startsWith('cloud/')) showMailbox();
+    if (op.startsWith('cloud/') && dialog.open) showMailbox();
   } finally {
     for (const button of cancelButtons) button.disabled = false;
     el('sending').hidden = true;
@@ -349,7 +600,7 @@ el('theirs').oninput = () => { error('pairError'); controls(); };
 el('pairForm').onsubmit = e => {
   e.preventDefault();
   const value = el('theirs').value.trim();
-  if (value) write('pair', { peer: value }, () => { el('theirs').value = ''; }, 'pairError');
+  if (value) write('pair', { peer: value }, () => { el('theirs').value = ''; showChat({ peer }); }, 'pairError');
 };
 draft.oninput = () => {
   resizeDraft();
@@ -364,14 +615,18 @@ draft.onkeydown = e => {
 };
 el('sendForm').onsubmit = e => {
   e.preventDefault();
-  if (!peer || el('send').disabled) return;
+  if ((!peer && !group) || el('send').disabled) return;
   const value = draft.value;
   draft.focus();
-  write('send', { text: value.trim(), peer }, () => {
+  const target = group ? { group } : { peer };
+  write(group ? 'contacts/group_send' : 'send', { text: value.trim(), ...target }, () => {
     if (draft.value === value) { draft.value = ''; resizeDraft(); }
   }, 'sendError');
 };
-historyPane.onscroll = () => { if (nearBottom()) el('jump').hidden = true; };
+historyPane.onscroll = () => {
+  if (nearBottom()) el('jump').hidden = true;
+  scheduleRead();
+};
 el('jump').onclick = bottom;
 el('retry').onclick = poll;
 document.querySelectorAll('[data-copy]').forEach(button => {
@@ -569,14 +824,14 @@ function contactWrite(action, body, message, done) {
 function commitContact(action, person, message) {
   const { peer, id } = person;
   contactWrite(action, { peer, id }, message, () => {
-    if (action === 'open') closeContacts();
+    if (action === 'open') { closeContacts(); showChat({ peer, link: id }); }
     if (action === 'remove') showContactPage();
   });
 }
 function openDevice(person, device) {
   const current = directory.friends.find(p => p.id === person.id);
   if (!current || !devicesOf(current).includes(device)) return contactNotice('', '设备列表已更改，请刷新。');
-  if (directory.active === device) closeContacts();
+  if (directory.active === device) { closeContacts(); showChat({ peer: device, link: person.id }); }
   else commitContact('open', { peer: device, id: person.id });
 }
 function drawHome() {
@@ -594,7 +849,9 @@ function drawHome() {
   el('homeEmpty').hidden = !signedIn || friends.length > 0 || Boolean(directory.error);
   say(el('homeCode'), signedIn ? account.code : '');
   say(el('homeTitle'), signedIn ? '我的好友 · ' + friends.length : '我的好友');
-  const status = directory.error || (waiting || directory.busy ? '正在同步好友…' : '');
+  const problem = el('mailboxStatus').textContent;
+  const notice = /已暂停收信|请先阅读|请重新登录|已跳过/.test(problem) ? problem : '';
+  const status = directory.error || notice || (waiting || directory.busy ? '正在同步好友…' : '');
   say(el('homeStatus'), status);
   el('homeStatus').hidden = !status;
   el('homeRequests').hidden = !signedIn || !incoming.length && !outgoing.length;
@@ -606,11 +863,17 @@ function drawHome() {
     error('homeError');
     drawPeople('homeList', signedIn ? friends : []);
   }
+  drawRooms(signedIn && Array.isArray(directory.groups));
 }
-el('togglePair').onclick = () => {
+function togglePair() {
+  if (peer && !directory.active && !group) return showChat({ peer });
   pairingExpanded = !pairingExpanded;
   drawHome();
   if (pairingExpanded) el('theirs').focus();
+}
+el('togglePair').onclick = () => {
+  if (directory.active || group) write('contacts/back', {}, togglePair, 'homeError');
+  else togglePair();
 };
 el('homeRefresh').onclick = () => write('contacts/refresh', {}, () => {
   if (!directory.error) toast('好友列表已刷新');
@@ -660,7 +923,7 @@ function drawPeople(listId, people) {
             const current = directory.friends.find(p => p.id === person.id);
             if (!current || !devicesOf(current).includes(devices[0])) return;
             if (devices.length === 1) {
-              write('contacts/open', { peer: devices[0], id: person.id }, () => {}, 'homeError');
+              openRoom({ peer: devices[0], link: person.id });
               return;
             }
             el('friends').click();
@@ -805,7 +1068,7 @@ function updateContacts() {
   el('removePane').hidden = view !== 'remove';
   el('devicesPane').hidden = view !== 'devices' && view !== 'select';
   el('revokePane').hidden = view !== 'revoke';
-  el('backToPair').hidden = !active || view !== 'book';
+  el('backToPair').hidden = (!active && !group) || view !== 'book';
   if (view === 'waiting') return;
   if (view === 'login') {
     const standard = code && directory.emailUrl && directory.emailUrl === presetService();
@@ -840,7 +1103,7 @@ function updateContacts() {
   el('outbound').hidden = !outgoing.length;
   say(el('friendsTitle'), '我的好友 · ' + friends.length);
   say(el('friendsHint'), friends.length
-    ? '点击昵称聊天。仅收发当前对话的消息，切换时会清空未发送的草稿。'
+    ? '点昵称发消息。切换会话将清空未发送的草稿。'
     : '还没有好友。把你的好友码私下发给对方，或输入对方的好友码。');
 }
 el('friends').onclick = el('getStarted').onclick = el('mailboxLogin').onclick = () => {
@@ -854,7 +1117,11 @@ el('friends').onclick = el('getStarted').onclick = el('mailboxLogin').onclick = 
 };
 el('hideContacts').onclick = contacts.oncancel = closeContacts;
 el('sync').onclick = () => contactWrite('refresh', {}, '好友列表已刷新');
-el('backToPair').onclick = () => contactWrite('back', {}, '', closeContacts);
+el('backToPair').onclick = () => contactWrite('back', {}, '', () => {
+  closeContacts();
+  if (peer) showChat({ peer });
+  else bookTab = 'friends';
+});
 el('editName').onclick = () => {
   showContactPage('rename');
   el('nickname').value = directory.me.name;
@@ -1054,7 +1321,9 @@ el('addForm').onsubmit = e => {
 };
 
 const actions = {
-  clear: ['清空聊天记录？', '会清空本机所有插件中的记录并取消本机待发消息。已发出的消息不会撤回。', '确认清空'],
+  leaveGroup: ['退出群聊？', '本机将清空此群的聊天记录。退出后将收不到新群消息。', '退出群聊'],
+  dissolve: ['解散群聊？', '群聊将对所有成员关闭，此操作无法撤销。', '确认解散'],
+  clear: ['清空聊天记录？', '会清空本机各插件中此会话的记录并取消此会话的本机待发消息。已发出的消息不会撤回。', '确认清空'],
   unpair: ['解除配对？', '会清空本机记录并取消本机待发消息。已发出的消息不会撤回。再次联系需要重新配对。', '解除配对'],
   'cloud/join': ['加入私有信箱？', '请先与邀请人核对上方地址。服务方可见设备码和收发时间，离线消息会在本机加密。', '确认加入'],
   logout: ['仅退出本机？', '本机将退出私有信箱，清除云好友的本机待发消息。邮箱账号、好友关系和其他设备的登录会保留。直接配对不受影响。', '确认退出本机'],
@@ -1113,6 +1382,9 @@ el('invite').oninput = e => {
   confirmAction('cloud/join', host);
   pendingInvite = value;
 };
+el('refreshInbox').onclick = () => {
+  write('cloud/poll', {}, () => toast('已检查新消息'), 'homeError');
+};
 el('checkMail').onclick = () => {
   say(el('checkMail'), '正在收取…');
   write('cloud/poll', {}, () => {}, 'mailboxError').finally(() => say(el('checkMail'), '立即收取'));
@@ -1136,7 +1408,14 @@ el('proceed').onclick = () => {
     }, 'mailboxError');
     return;
   }
-  write(op, { peer }, () => {
+  if (op === 'leaveGroup' || op === 'dissolve') {
+    write('contacts/group_leave', { group }, () => {
+      closeSettings();
+      toast(op === 'dissolve' ? '群聊已解散' : '已退出群聊');
+    }, 'actionError');
+    return;
+  }
+  write(op, group ? { group } : { peer }, () => {
     closeSettings();
     lastVersion = '';
     forgetView();
@@ -1149,7 +1428,13 @@ function cover() {
   closeSettings();
   closeContacts();
   window.getSelection()?.removeAllRanges();
+  groupDialog.close();
   covered = true;
+  document.title = 'DeepChat';
+  el('rooms').replaceChildren();
+  roomsVersion = '';
+  conversations = [];
+  clearTimeout(readTimer);
   lastVersion = '';
   revision++;
   clearTimeout(pollTimer);
@@ -1164,12 +1449,13 @@ el('restore').onclick = () => {
   covered = false;
   el('covered').hidden = true;
   el('app').hidden = false;
-  if (peer) resizeDraft();
+  if (Array.isArray(directory.groups)) showingChat = false;
+  if (showingChat) resizeDraft();
   poll();
 };
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !covered && !e.isComposing) cover();
 });
 window.addEventListener('pagehide', cover);
-document.addEventListener('visibilitychange', poll);
+document.addEventListener('visibilitychange', () => { scheduleRead(); poll(); });
 poll();

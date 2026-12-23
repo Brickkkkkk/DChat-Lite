@@ -1,7 +1,7 @@
 {
   "name": "dchat-lite",
-  "version": "0.7.1",
-  "description": "在 WorkBuddy 的浏览器面板中打开 DeepChat 消息与好友面板。支持邮箱登录和设备配对。",
+  "version": "0.8.0",
+  "description": "在 WorkBuddy 的浏览器面板中打开 DeepChat 消息与好友面板。支持邮箱登录、设备配对、群聊和未读提醒。",
   "author": {"name": "DeepChat"},
   "keywords": ["deepchat", "dchat", "chat", "私聊"]
 }

@@ -109,6 +109,7 @@ struct Cancel {
 #[serde(deny_unknown_fields)]
 struct Clear {
     peer: Option<String>,
+    group: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -147,10 +148,9 @@ fn routes(st: App) -> Router {
             get(
                 |State(s): State<App>, h: axum::http::HeaderMap| async move {
                     s.chat.panel_poll();
-                    if h.get("x-dchat-visible").is_some_and(|v| v == "1") {
-                        s.chat.check_mail();
-                        s.chat.check_directory();
-                    }
+                    // Hidden panels receive badges too. No panel means no requests.
+                    s.chat.check_directory();
+                    s.chat.check_mail();
                     let known = h.get("x-dchat-revision").and_then(|v| v.to_str().ok());
                     match s.chat.delta(known) {
                         Some(data) => Json(data).into_response(),
@@ -239,7 +239,14 @@ fn routes(st: App) -> Router {
         .route(
             "/api/clear",
             post(|State(s): State<App>, Json(p): Json<Clear>| async move {
-                result(s.chat.clear_for(p.peer.as_deref()))
+                if let Some(group) = p.group {
+                    if p.peer.is_some() {
+                        return StatusCode::BAD_REQUEST.into_response();
+                    }
+                    result(s.chat.clear_group(&group))
+                } else {
+                    result(s.chat.clear_for(p.peer.as_deref()))
+                }
             }),
         )
         .route(

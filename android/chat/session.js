@@ -1,4 +1,4 @@
-import { deviceIdentity, deviceKey, messageId } from './messages.js'
+import { deliveryKey, deviceIdentity, deviceKey, messageId, newId } from './messages.js'
 
 const errors = {
   email_disabled: '管理员还没启用邮箱登录或填写允许名单。',
@@ -22,6 +22,9 @@ const errors = {
   request_unavailable: '申请未送达，请核对好友码或稍后重试。', request_changed: '关系已变化，请刷新。',
   already_friends: '已是好友。', request_pending: '已有待处理的申请。', request_limit: '申请太频繁或已满。',
   not_friends: '请先互加好友。', not_enrolled: '本机已退出，请重新登录。',
+  not_member: '你已退出这个群聊，或群聊已解散。', group_changed: '群成员或设备已变化，请刷新后重试。',
+  group_limit: '有人已达到群聊数量上限。', no_recipients: '其他群成员暂无可用设备。',
+  storage_full: '无法保存未读消息，请检查手机存储空间后重试。',
   peer_not_enrolled: '对方的这台设备已退出。', rate_limit: '操作太频繁，请稍后重试。',
   daily_limit: '已达到今日信箱额度。', replay: '操作已处理，请刷新。', not_found: '请升级信箱服务。'
 }
@@ -124,20 +127,42 @@ export async function post(url, action, signed) {
   } finally { clearTimeout(timer) }
 }
 
+function checkPerson(item, seen) {
+  if (!deviceKey(item?.peer) || typeof item.name !== 'string' || item.name.length > 40 ||
+      !Array.isArray(item.devices) || item.devices.length > 5 || seen.has(item.peer) ||
+      (item.devices.length && item.devices[0] !== item.peer)) throw problem('bad_response')
+  for (const peer of item.devices) {
+    if (!deviceKey(peer) || seen.has(peer)) throw problem('bad_response')
+    seen.add(peer)
+  }
+  seen.add(item.peer)
+}
+
 function validateDirectory(d, device) {
   if (d?.me?.peer !== device || !/^[\da-f]{16}$/.test(d.me.code) || typeof d.me.name !== 'string' ||
       !Array.isArray(d.devices) || !d.devices.includes(device) || !d.devices.every(deviceKey) ||
       d.devices.length > 5 || ![d.friends, d.incoming, d.outgoing].every(Array.isArray)) throw problem('bad_response')
-  const seen = new Set(d.devices)
+  const seen = new Set(d.devices), ids = new Set()
+  if (seen.size !== d.devices.length) throw problem('bad_response')
   for (const item of [...d.friends, ...d.incoming, ...d.outgoing]) {
-    if (!deviceKey(item.peer) || !messageId(item.id) || typeof item.name !== 'string' ||
-        item.name.length > 40 || !Array.isArray(item.devices) || item.devices.length > 5 ||
-        (item.devices.length && item.devices[0] !== item.peer) || seen.has(item.peer)) throw problem('bad_response')
-    for (const peer of item.devices) {
-      if (!deviceKey(peer) || seen.has(peer)) throw problem('bad_response')
-      seen.add(peer)
-    }
-    seen.add(item.peer)
+    checkPerson(item, seen)
+    if (!messageId(item.id) || ids.has(item.id)) throw problem('bad_response')
+    ids.add(item.id)
+  }
+  // Pre-group servers only expose the legacy per-device poll action.
+  if (d.groups === undefined) return d
+  if (!Array.isArray(d.groups) || d.groups.length > 12) throw problem('bad_response')
+  for (const group of d.groups) {
+    if (!messageId(group?.id) || ids.has(group.id) || typeof group.owner !== 'boolean' ||
+        typeof group.name !== 'string' || !group.name.trim() || Array.from(group.name).length > 24 ||
+        !Array.isArray(group.members) || !group.members.length || group.members.length > 8)
+      throw problem('bad_response')
+    ids.add(group.id)
+    const members = new Set()
+    for (const member of group.members) checkPerson(member, members)
+    const mine = group.members.find(member => member.devices.includes(device))
+    if (!mine || mine.devices.length !== d.devices.length ||
+        !d.devices.every(peer => mine.devices.includes(peer))) throw problem('bad_response')
   }
   return d
 }
@@ -147,8 +172,18 @@ export function createSession(identity, storage, transport = post) {
   let url = savedMailbox(storage)
   let login = null, puzzle = null, generation = 0, roster = null
   const received = new Set()
+  const unread = new Map()
+  const read = new Map()
+  const unreadKey = () => 'deepchat-unread-v2:' + device + ':' + url
+  const readKey = () => 'deepchat-read-v2:' + device + ':' + url
+  let restored = false
   const reset = () => {
     ++generation
+    storage.removeItem(unreadKey())
+    storage.removeItem(readKey())
+    read.clear()
+    restored = false
+    unread.clear()
     url = ''
     puzzle = login = roster = null
     received.clear()
@@ -156,7 +191,7 @@ export function createSession(identity, storage, transport = post) {
   }
   const invoke = (address, action, body) => transport(address, action, identity.request(action, body))
   async function call(action, body = {}) {
-    const before = generation
+    const before = generation, previous = roster
     if (!url) throw problem('not_enrolled')
     let result
     try { result = await invoke(url, action, body) } catch (error) {
@@ -164,14 +199,135 @@ export function createSession(identity, storage, transport = post) {
       throw error
     }
     if (before !== generation) throw problem('device_changed')
-    if (['profile','directory','request','revoke','accept','decline','remove','cancel'].includes(action))
+    // A slower automatic refresh must not resurrect a removed friend or group.
+    if (action === 'directory' && previous !== roster) return roster
+    if (['profile','directory','request','revoke','accept','decline','remove','cancel','group_create','group_leave'].includes(action)) {
       roster = validateDirectory(result, device)
+      discard(m => !sender(m, true))
+    }
     return result
   }
   function relationship(peer) {
     const chat = roster?.friends.find(f => f.devices.includes(peer))
     if (!chat) throw problem('not_friends')
     return chat.id
+  }
+  function groupById(id) {
+    return roster?.groups?.find(g => g.id === id)
+  }
+  function sender({ group, link, peer }, cached = false) {
+    if (!deviceKey(peer) || roster.devices.includes(peer)) return
+    if (messageId(group) && link === undefined) {
+      const room = groupById(group)
+      // Already accepted messages stay readable after their sender leaves.
+      // Never use this fallback when processing a fresh network packet.
+      return room?.members.find(member => member.devices.includes(peer)) ||
+        (cached && room ? { name: '已退出群的成员' } : undefined)
+    }
+    if (messageId(link) && group === undefined)
+      return roster.friends.find(friend => friend.id === link && friend.devices.includes(peer))
+  }
+  function remember(key) {
+    received.add(key)
+    if (received.size > 1024) received.delete(received.values().next().value)
+  }
+  function persist() {
+    try {
+      if (unread.size) storage.setItem(unreadKey(), JSON.stringify([...unread.values()].map(row => row.packet)))
+      else storage.removeItem(unreadKey())
+    } catch { throw problem('storage_full') }
+  }
+  function persistRead() {
+    while (read.size > 512) read.delete(read.keys().next().value)
+    try {
+      if (read.size) storage.setItem(readKey(), JSON.stringify([...read]))
+      else storage.removeItem(readKey())
+    } catch { throw problem('storage_full') }
+  }
+  function discard(matches, markRead = false) {
+    const now = Date.now()
+    const removed = []
+    let changed = false
+    for (const [key, expires] of read) if (expires < now) {
+      read.delete(key)
+      changed = true
+    }
+    for (const [key, row] of unread) if (row.expires < now || matches(row.packet)) {
+      removed.push([key, row])
+      if (markRead && row.expires >= now) {
+        read.set(key, row.expires)
+        changed = true
+      }
+    }
+    // Record the read IDs before clearing packets in case WebView is killed.
+    if (changed) persistRead()
+    if (!removed.length) return
+    for (const [key] of removed) unread.delete(key)
+    try { persist() } catch (error) {
+      for (const [key, row] of removed) unread.set(key, row)
+      throw error
+    }
+  }
+  // Save only the original encrypted packets and routing IDs. The app can be
+  // killed between an inbox ACK and the user opening that conversation.
+  function collect(messages, restoring = false) {
+    const items = [], receipts = new Set(), added = []
+    let unknown = false, full = false, skipped = 0
+    for (const message of messages) {
+      if (!messageId(message?.receipt) || receipts.has(message.receipt)) continue
+      const from = sender(message, restoring)
+      if (!from) { unknown = true; continue }
+      const { receipt, peer, id, packet, group, link } = message
+      let item
+      try { item = identity.open(peer, message, Date.now(), group) } catch {
+        // A corrupt or expired head batch must not block every other chat.
+        // The route was checked above. This catch only covers local decoding.
+        if (!restoring) {
+          receipts.add(receipt)
+          skipped++
+        }
+        continue
+      }
+      const key = deliveryKey(device, group || link, peer, id)
+      if (!read.has(key) && !received.has(key) && !unread.has(key)) {
+        if (unread.size >= 100) { full = true; continue }
+        unread.set(key, {
+          packet: { receipt, peer, id, packet, group, link },
+          expires: item.at + 86400000
+        })
+        added.push(key)
+        items.push({ ...item, peer, group, link, sender: from.name })
+      }
+      receipts.add(receipt)
+    }
+    if (added.length || restoring) {
+      try { persist() }
+      catch (error) {
+        for (const key of added) unread.delete(key)
+        throw error
+      }
+      for (const key of added) remember(key)
+    }
+    return { items, receipts: [...receipts], unknown, full, skipped }
+  }
+  function restoreUnread() {
+    if (restored || !roster?.groups) return []
+    let seen
+    try { seen = JSON.parse(storage.getItem(readKey())) } catch {}
+    if (Array.isArray(seen)) {
+      const now = Date.now()
+      for (const row of seen.slice(-512)) {
+        if (Array.isArray(row) && deviceKey(row[0]) && Number.isSafeInteger(row[1]) &&
+            row[1] >= now && row[1] <= now + 86520000) read.set(row[0], row[1])
+      }
+      if (seen.length !== read.size) persistRead()
+    }
+    const raw = storage.getItem(unreadKey())
+    let messages
+    try { messages = JSON.parse(raw) } catch {}
+    const items = raw ? collect(Array.isArray(messages) ? messages.slice(0, 100) : [], true).items : []
+    restored = true
+    return items
   }
   async function start(address, email, invite, method, answer) {
     if (url) throw problem('device_conflict')
@@ -265,6 +421,44 @@ export function createSession(identity, storage, transport = post) {
       await call('send', { peer, id, packet })
       return { id, text, at, mine: true }
     },
+    async sendGroup(group, text) {
+      if (!groupById(group)) throw problem('not_member')
+      const { keys } = await call('group_keys', { group })
+      const members = groupById(group)?.members
+      if (!members) throw problem('not_member')
+      const targets = new Set(members.filter(m => !m.devices.includes(device)).flatMap(m => m.devices))
+      if (!targets.size) throw problem('no_recipients')
+      if (!Array.isArray(keys) || keys.length !== targets.size) throw problem('group_changed')
+      const id = newId(), at = Date.now()
+      const packets = keys.map(proof => {
+        if (!targets.delete(proof?.peer)) throw problem('group_changed')
+        const { packet } = identity.seal(proof.peer, proof, text, at, group, id)
+        return { peer: proof.peer, packet }
+      })
+      await call('group_send', { group, id, packets })
+      return { id, text, at, mine: true }
+    },
+    restoreUnread,
+    markRead({ group, id, peer }) {
+      if (group) discard(m => m.group === group, true)
+      else discard(m => m.link === id && m.peer === peer, true)
+    },
+    async inbox(refreshDirectory) {
+      if (!roster?.groups) throw problem('not_found')
+      const { messages } = await call('inbox')
+      if (!Array.isArray(messages) || messages.length > 10) throw problem('bad_response')
+      if (refreshDirectory && messages.some(m => m && !sender(m))) await refreshDirectory()
+      if (!roster?.groups) throw problem('device_changed')
+      discard(() => false)
+      const restoredItems = restoreUnread()
+      const { items, receipts, unknown, full, skipped } = collect(messages)
+      if (receipts.length) {
+        // A lost ACK is safe. A replay of the same verified ID is re-ACKed
+        // without adding another message or incrementing an unread count.
+        await call('inbox_ack', { receipts }).catch(error => { if (!url) throw error })
+      }
+      return { items: restoredItems.concat(items), unknown, full, skipped }
+    },
     async poll(peer) {
       const relation = relationship(peer)
       const { messages } = await call('poll', { peer })
@@ -275,9 +469,8 @@ export function createSession(identity, storage, transport = post) {
         try { item = identity.open(peer, message) } catch { continue }
         const receipt = [relation, peer, item.id].join(':')
         if (!received.has(receipt)) {
-          received.add(receipt)
+          remember(receipt)
           items.push(item)
-          if (received.size > 1024) received.delete(received.values().next().value)
         }
         ids.push(item.id)
       }

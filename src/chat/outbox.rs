@@ -24,6 +24,7 @@ impl Pending {
         Message {
             id: self.id.clone(),
             mine: true,
+            sender: None,
             text: self.text.clone(),
             at: self.at,
             status: "pending",
@@ -79,7 +80,7 @@ impl Room {
 impl Chat {
     // Callers hold the same room lock across validation and the atomic rename.
     // No lock crosses a network await. Failure leaves the last snapshot intact.
-    fn commit(&self, r: &mut Room, next: Snapshot) -> Result<()> {
+    pub(super) fn commit(&self, r: &mut Room, next: Snapshot) -> Result<()> {
         r.readable()?;
         let peer = r.peer.context("请先配对")?;
         let dir = self.queue_dir(r, peer)?;
@@ -130,6 +131,10 @@ impl Chat {
         Ok(())
     }
     fn clear_locked(&self, r: &mut Room) -> Result<()> {
+        ensure!(r.active_group.is_none(), "会话已变更，请刷新");
+        if let Some(peer) = r.peer {
+            self.clear_inbox(r, &inbox::Target::Device(peer))?;
+        }
         // Keep only receipt IDs on a normal clear. A retry after a lost ACK
         // must not bring a cleared message back into the conversation.
         if r.snapshot.received.is_empty() {
@@ -179,9 +184,12 @@ impl Chat {
         }
         next.received.push_back(id.clone());
         self.commit(r, next)?;
+        let peer = r.peer.context("请先配对")?;
+        r.record_incoming(inbox::Target::Device(peer), &id);
         r.push(Message {
             id,
             mine: false,
+            sender: None,
             text,
             at,
             status: "delivered",

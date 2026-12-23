@@ -256,7 +256,12 @@ impl Mailbox {
                     "invite_used" | "invalid_invite" => "邀请无效、已用或过期，请重新生成",
                     "device_limit" => "已达设备上限，请先移除不用的设备",
                     "registration_limit" => "信箱过去 24 小时的注册名额已用完，请稍后再试",
+                    "invalid_name" if action == "group_create" =>
+                        "请使用 1 至 24 个可显示的字符作为群名",
                     "invalid_name" => "请使用 1 至 20 个可显示的字符作为昵称",
+                    "group_limit" => "群聊数量或今日建群次数已达上限",
+                    "group_changed" => "群成员或设备已变更，请刷新后重试",
+                    "not_member" => "群聊已解散或你已退出",
                     "invalid_code" => "请核对好友码",
                     "profile_required" => "请先设置注册昵称",
                     "request_unavailable" => "无法发送申请，请确认好友码、信箱或稍后重试",

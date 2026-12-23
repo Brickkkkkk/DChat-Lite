@@ -45,10 +45,11 @@ window.__ModuleLoader__.load({
           height: '100%', width: '100%', minHeight: 0, display: 'flex', flexDirection: 'column',
           background: 'var(--dsw-alias-bg-base, Canvas)', color: 'var(--dsw-alias-label-primary, CanvasText)'
         }
-      }, h('header', { style: {
-        display: 'flex', padding: '10px 16px', gap: 16, alignItems: 'center', fontSize: 12,
-        borderBottom: '1px solid var(--dsw-alias-border-l1, #8883)'
-      } }, h('strong', { style: { marginRight: 'auto' } }, 'DeepChat'),
+      }, h(status === 'ready' ? 'footer' : 'header', { style: {
+        display: 'flex', padding: '6px 16px', gap: 16, alignItems: 'center', fontSize: 12,
+        justifyContent: 'flex-end', order: status === 'ready' ? 1 : 0,
+        color: 'var(--dsw-alias-label-secondary, inherit)'
+      } }, status !== 'ready' && h('strong', { style: { marginRight: 'auto' } }, 'DeepChat'),
       status !== 'starting' && h('button', { type: 'button', style: button, onClick: () => setAttempt(n => n + 1) },
         status === 'ready' ? '重新连接' : '重试'),
       status !== 'local' && link()),

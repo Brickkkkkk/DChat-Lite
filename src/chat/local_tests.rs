@@ -343,6 +343,7 @@ fn late_cloud_result_is_scoped_to_its_original_conversation() -> Result<()> {
     let msg = Message {
         id: Uuid::new_v4().to_string(),
         mine: true,
+        sender: None,
         text: "message".into(),
         at: now(),
         status: "sending",

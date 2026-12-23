@@ -1,5 +1,6 @@
 //! Each friendship has one profile and zero or more addressable devices.
 //! Authorizations and email challenges stay in memory.
+mod groups;
 mod login;
 use super::*;
 use crate::mailbox::{invitation, Mailbox};
@@ -42,11 +43,19 @@ struct List {
     friends: Vec<Contact>,
     incoming: Vec<Contact>,
     outgoing: Vec<Contact>,
+    #[serde(default)]
+    groups: Vec<groups::Group>,
+    #[serde(skip)]
+    supports_inbox: bool,
 }
 
 fn name_ok(name: &str) -> bool {
+    display_name(name, 20)
+}
+
+fn display_name(name: &str, max: usize) -> bool {
     !name.trim().is_empty()
-        && name.chars().count() <= 20
+        && name.chars().count() <= max
         && !name.chars().any(|c| {
             c.is_control()
                 || matches!(c,
@@ -63,7 +72,7 @@ fn friend_code(raw: &str) -> Result<String> {
     );
     Ok(s)
 }
-fn peer_key(raw: &str) -> Result<PublicKey> {
+pub(super) fn peer_key(raw: &str) -> Result<PublicKey> {
     let pk = key(raw).context("设备码无效")?;
     ensure!(code(&pk) == raw, "设备码无效");
     Ok(pk)
@@ -87,7 +96,9 @@ impl List {
                 }
             }
         }
-        let list: Self = serde_json::from_value(value).context(BAD)?;
+        let supports_inbox = value.get("groups").is_some();
+        let mut list: Self = serde_json::from_value(value).context(BAD)?;
+        list.supports_inbox = supports_inbox;
         if let Some(me) = &list.me {
             ensure!(
                 me.peer == code(own) && name_ok(&me.name) && friend_code(&me.code)? == me.code,
@@ -95,7 +106,7 @@ impl List {
             );
         }
         let count = list.friends.len() + list.incoming.len() + list.outgoing.len();
-        // At most 20 email accounts plus up to 20 legacy device profiles.
+        // Server caps friendships plus requests per profile.
         ensure!(count < 40 && (count == 0 || list.me.is_some()), BAD);
         let mut seen = HashSet::new();
         if list.devices.is_empty() {
@@ -132,6 +143,7 @@ impl List {
                 }
             }
         }
+        list.validate_groups(own, &mut ids)?;
         Ok(list)
     }
     fn has_device(&self, peer: &str, id: &str) -> bool {
@@ -142,6 +154,12 @@ impl List {
 }
 
 impl Directory {
+    // On restart a saved manual pair may also be a friend. Wait for the
+    // first directory response before choosing legacy versus shared polling.
+    pub(super) fn initial_sync_pending(&self) -> bool {
+        self.data.is_none() && (self.busy || (self.next_sync.is_some() && self.error.is_empty()))
+    }
+
     // Only accepted friendships have durable queues. Pending requests and
     // unsynced directories must never select a queue by device key alone.
     pub(super) fn queue_id(&self, peer: &PublicKey) -> Option<&str> {
@@ -170,6 +188,13 @@ impl Directory {
     pub(super) fn view(&self) -> Value {
         let empty = List::default();
         let mut view = json!(self.data.as_ref().unwrap_or(&empty));
+        if !self
+            .data
+            .as_ref()
+            .is_some_and(|list| list.supports_inbox && list.me.is_some())
+        {
+            view.as_object_mut().unwrap().remove("groups");
+        }
         view["active"] = json!(self.active.as_ref().map(code));
         view["synced"] = json!(self.data.is_some());
         view["busy"] = json!(self.busy);
@@ -236,7 +261,7 @@ impl Chat {
         if r.directory.expire_login() {
             r.revision += 1;
         }
-        if r.directory.active.is_some()
+        if (r.directory.active.is_some() || r.active_group.is_some())
             && r.directory
                 .authorized_until
                 .is_some_and(|expiry| expiry <= Instant::now())
@@ -262,7 +287,8 @@ impl Chat {
                     if self.switch_locked(&mut r, base).is_err() {
                         self.switch_locked(&mut r, None)?;
                     }
-                    r.parked.clear();
+                    r.clear_cloud_history();
+                    let _ = self.remove_inbox(&mut r);
                     r.directory = Directory {
                         busy: r.directory.busy,
                         revoked: true,
@@ -286,12 +312,13 @@ impl Chat {
 
     pub(super) fn before_leave(&self, r: &mut Room) -> Result<()> {
         ensure!(!r.directory.busy, "请等待好友操作完成");
-        if r.directory.active.is_some() {
+        if r.directory.active.is_some() || r.active_group.is_some() {
             let base = r.base;
             self.switch_locked(r, base)?;
             r.directory.active = None;
         }
-        r.parked.clear();
+        r.clear_cloud_history();
+        self.remove_inbox(r)?;
         self.remove_cloud_queues()
             .context("无法清除云好友的本机待发队列")?;
         r.directory = Directory::default();
@@ -329,9 +356,8 @@ impl Chat {
             let mut r = self.room.lock().unwrap();
             r.cloud.mailbox = Some(mailbox);
             r.cloud.contact_changed();
-            r.directory.data = Some(list);
             r.directory.next_sync = Some(Instant::now() + SYNC_AFTER);
-            Ok(())
+            self.update_list(&mut r, list, None)
         }
         .await;
         self.end_directory(&result);
@@ -382,14 +408,37 @@ impl Chat {
                 r.directory.active = None;
             }
         }
+        if r.active_group
+            .as_ref()
+            .is_some_and(|id| !list.has_group(id))
+        {
+            let base = r.base;
+            self.switch_locked(r, base)?;
+        }
+        r.groups.retain(|id, _| list.has_group(id));
+        r.marks.retain(|target, _| match target {
+            inbox::Target::Group(id) => list.has_group(id),
+            _ => true,
+        });
+        let was_global = r.directory.global_inbox();
         r.directory.data = Some(list);
         r.directory.revoked = false;
         r.directory.authorized_until = Some(Instant::now() + LEASE);
+        if !was_global && r.directory.global_inbox() {
+            r.cloud.next_check = None;
+        }
+        self.refresh_inbox(r)?;
         cleanup
     }
 
     pub async fn contacts(&self, action: &str, input: Value) -> Result<()> {
         const BAD: &str = "请核对好友操作参数";
+        if action == "read" {
+            return self.mark_read(input);
+        }
+        if action == "group_send" {
+            return self.send_group(input).await;
+        }
         if matches!(action, "email_start" | "email_login" | "cancel_login") {
             return self.login_action(action, input).await;
         }
@@ -400,7 +449,14 @@ impl Chat {
         }
         let mut selected = None;
         let mut revoke = None;
+        let mut group = None;
         let (route, body) = match action {
+            "group_open" | "group_create" | "group_leave" => {
+                let op = groups::Operation::read(action, input)?;
+                let request = op.request();
+                group = Some(op);
+                request
+            }
             "revoke" => {
                 let target: Revoke = serde_json::from_value(input).context(BAD)?;
                 ensure!(
@@ -452,6 +508,9 @@ impl Chat {
                 return Ok(());
             }
             let mailbox = r.cloud.mailbox.clone().context("请先登录信箱")?;
+            if let Some(op) = &group {
+                op.validate(r.directory.data.as_ref().context("请先刷新好友列表")?)?;
+            }
             if let Some(peer) = &revoke {
                 ensure!(
                     r.directory
@@ -487,6 +546,10 @@ impl Chat {
         let result = async {
             let response =
                 self.checked(&mailbox, mailbox.request(&self.secret, route, body).await)?;
+            let created = response
+                .get("group")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
             let list = List::read(response, &self.secret.public())?;
             let mut r = self.room.lock().unwrap();
             ensure!(
@@ -504,6 +567,13 @@ impl Chat {
                 .filter(|_| action == "remove")
                 .map(|(_, arg)| arg);
             self.update_list(&mut r, list, removed)?;
+            if let Some(op) = group {
+                if let Some(id) = op.selection(r.directory.data.as_ref().unwrap(), created)? {
+                    self.switch_locked(&mut r, None)?;
+                    r.directory.active = None;
+                    r.active_group = Some(id);
+                }
+            }
             if let Some((pk, arg)) = selected.filter(|_| action == "open") {
                 ensure!(
                     r.directory

@@ -1,5 +1,6 @@
-//! One selected peer at a time, with isolated conversations and encrypted outboxes.
+//! One selected direct connection, with independent conversations and a shared inbox.
 mod directory;
+mod inbox;
 #[cfg(test)]
 mod local_tests;
 mod offline;
@@ -14,7 +15,7 @@ use iroh::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -35,6 +36,8 @@ pub type Shared = Arc<Chat>;
 struct Message {
     id: String,
     mine: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender: Option<String>,
     text: String,
     at: u64,
     status: &'static str,
@@ -64,7 +67,11 @@ struct Room {
     directory: directory::Directory,
     // Only the manually paired P2P peer is resumed before directory refresh.
     base: Option<PublicKey>,
-    parked: VecDeque<(PublicKey, VecDeque<Message>)>,
+    parked: HashMap<PublicKey, VecDeque<Message>>,
+    active_group: Option<String>,
+    groups: HashMap<String, VecDeque<Message>>,
+    inbox: inbox::Inbox,
+    marks: HashMap<inbox::Target, inbox::Marker>,
     snapshot: Snapshot,
     in_flight: Option<String>,
     queue_error: Option<outbox::QueueError>,
@@ -174,7 +181,11 @@ impl Chat {
                 cloud,
                 directory: Default::default(),
                 base: peer,
-                parked: VecDeque::new(),
+                parked: HashMap::new(),
+                active_group: None,
+                groups: HashMap::new(),
+                inbox: Default::default(),
+                marks: HashMap::new(),
                 snapshot,
                 queue_error,
                 in_flight: None,
@@ -204,11 +215,17 @@ impl Chat {
         } else {
             json!("")
         };
+        let messages = r
+            .active_group
+            .as_ref()
+            .and_then(|id| r.groups.get(id))
+            .unwrap_or(&r.messages);
         Some(json!({
             "me":code(&self.secret.public()),"peer":r.peer.as_ref().map(code),
+            "activeGroup":r.active_group,"conversations":r.conversations(),
             "pendingCount":r.snapshot.pending.len(),"queueError":r.queue_error.map(outbox::QueueError::message),
             "cloud":r.cloud.view(),"directory":directory,
-            "online":r.live().is_some(),"messages":r.messages,"revision":tag
+            "online":r.live().is_some(),"messages":messages,"revision":tag
         }))
     }
     pub fn pair(&self, raw: &str) -> Result<()> {
@@ -216,7 +233,10 @@ impl Chat {
         ensure!(pk != self.secret.public(), "不能绑定自己的设备码");
         let mut r = self.room.lock().unwrap();
         ensure!(
-            r.peer.is_none() && r.base.is_none() && r.directory.active.is_none(),
+            r.peer.is_none()
+                && r.base.is_none()
+                && r.directory.active.is_none()
+                && r.active_group.is_none(),
             "已有绑定，请先刷新并确认"
         );
         ensure!(
@@ -225,7 +245,8 @@ impl Chat {
         );
         private_file(&self.dir.join("peer"), code(&pk).as_bytes()).context("无法保存配对信息")?;
         // A manual pairing starts a fresh conversation, never an inactive cloud chat.
-        r.parked.retain(|(peer, _)| *peer != pk);
+        r.parked.remove(&pk);
+        r.marks.remove(&inbox::Target::Device(pk));
         r.base = Some(pk);
         r.peer = Some(pk);
         r.cloud.contact_changed();
@@ -267,6 +288,7 @@ impl Chat {
             r.push(Message {
                 id: wire.id.clone(),
                 mine: true,
+                sender: None,
                 text: wire.text.clone(),
                 at,
                 status: "sending",
@@ -491,6 +513,7 @@ mod tests {
         chat.room.lock().unwrap().push(Message {
             id: Uuid::new_v4().to_string(),
             mine: true,
+            sender: None,
             text: "hello".into(),
             at: now(),
             status: "delivered",

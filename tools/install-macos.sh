@@ -7,7 +7,7 @@ fail() { printf '%s\n' "$*" >&2; exit 1; }
 [[ "$(uname -s)-$(uname -m)" == Darwin-arm64 ]] || fail '需要 Apple 芯片的 Mac。'
 [[ $# -le 1 ]] || fail 'Usage: bash tools/install-macos.sh [codex|dsh]'
 [[ -n "$HOME" && "$HOME" == /* ]] || fail '未找到当前用户的主目录。'
-version=v0.7.1
+version=v0.8.0
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 release="$root/release"
 files=(Install.command README.md Usage.md)

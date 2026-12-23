@@ -66,10 +66,19 @@ pub(super) fn remove(dir: &Path) -> Result<()> {
 }
 
 pub(super) fn load(dir: &Path, secret: &SecretKey, peer: &PublicKey) -> Result<Snapshot> {
+    let Some(plain) = read_sealed(dir, secret, peer.as_bytes())? else {
+        return Ok(Snapshot::default());
+    };
+    let state: Snapshot = serde_json::from_slice(&plain).context("本机待发队列内容无效")?;
+    validate(&state)?;
+    Ok(state)
+}
+
+pub(super) fn read_sealed(dir: &Path, secret: &SecretKey, aad: &[u8]) -> Result<Option<Vec<u8>>> {
     // A crash before rename may leave a partial or uncommitted snapshot.
     unlink(&dir.join(TEMP))?;
     let file = match fs::File::open(dir.join(FILE)) {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Snapshot::default()),
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         other => other.context("无法打开本机待发队列")?,
     };
     let mut raw = Vec::new();
@@ -86,13 +95,11 @@ pub(super) fn load(dir: &Path, secret: &SecretKey, peer: &PublicKey) -> Result<S
             XNonce::from_slice(nonce),
             Payload {
                 msg: encrypted,
-                aad: peer.as_bytes(),
+                aad,
             },
         )
         .map_err(|_| anyhow::anyhow!("本机待发队列损坏或配对不符"))?;
-    let state: Snapshot = serde_json::from_slice(&plain).context("本机待发队列内容无效")?;
-    validate(&state)?;
-    Ok(state)
+    Ok(Some(plain))
 }
 
 pub(super) fn save(
@@ -106,18 +113,16 @@ pub(super) fn save(
     }
     validate(state)?;
     let plain = serde_json::to_vec(state)?;
+    write_sealed(dir, secret, peer.as_bytes(), &plain)
+}
+
+pub(super) fn write_sealed(dir: &Path, secret: &SecretKey, aad: &[u8], plain: &[u8]) -> Result<()> {
     let mut nonce = [0u8; NONCE_LEN];
     OsRng
         .try_fill_bytes(&mut nonce)
         .context("无法生成本地加密随机数")?;
     let encrypted = cipher(secret)
-        .encrypt(
-            XNonce::from_slice(&nonce),
-            Payload {
-                msg: &plain,
-                aad: peer.as_bytes(),
-            },
-        )
+        .encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad })
         .map_err(|_| anyhow::anyhow!("加密本机待发队列失败"))?;
     let raw = [&[VERSION][..], &nonce, &encrypted].concat();
     ensure!(raw.len() <= MAX_BYTES, "本机待发队列文件过大");

@@ -551,3 +551,285 @@ async fn email_migration_retains_legacy_profile_and_relationship() -> Result<()>
     fs::remove_dir_all(&b.dir)?;
     Ok(())
 }
+
+#[tokio::test]
+#[ignore = "requires Node 22+ and loopback"]
+async fn group_and_direct_unread_survive_restart_until_explicitly_read() -> Result<()> {
+    let (_server, url, _) = fixture("1", false)?;
+    let a = tests::fresh();
+    let b = tests::fresh();
+    let mobile = tests::fresh();
+    let c = tests::fresh();
+    let aid = code(&a.secret.public());
+    c.pair(&aid)?;
+    login(&a, &url, "a@example.test", "甲").await?;
+    login(&b, &url, "b@example.test", "乙").await?;
+    login(&mobile, &url, "b@example.test", "手机").await?;
+    login(&c, &url, "c@example.test", "丙").await?;
+    let bid = code(&b.secret.public());
+    let cid = code(&c.secret.public());
+    let account = a.view()["directory"]["me"]["code"].clone();
+    for friend in [&b, &c] {
+        friend.contacts("request", json!({"code": account})).await?;
+        a.contacts("refresh", json!({})).await?;
+        let request = a.view()["directory"]["incoming"][0].clone();
+        a.contacts("accept", json!({"peer":request["peer"],"id":request["id"]}))
+            .await?;
+        friend.contacts("refresh", json!({})).await?;
+    }
+    let link = b.view()["directory"]["friends"][0]["id"].clone();
+    // A manual pair upgraded to friends shares history. The read token
+    // follows the active route, and stale routes cannot clear new messages.
+    let c_link = c.view()["directory"]["friends"][0]["id"].clone();
+    a.contacts("open", json!({"id":c_link,"peer":cid})).await?;
+    a.send(&cid, "原设备".into()).await?;
+    c.poll().await?;
+    let manual = c.view()["conversations"][0].clone();
+    assert!(manual.get("link").is_none());
+    assert_eq!(manual["peer"], aid);
+    c.contacts("read", json!({"peer":aid,"lastId":manual["lastId"]}))
+        .await?;
+    c.contacts("open", json!({"id":c_link,"peer":aid})).await?;
+    a.send(&cid, "同一好友".into()).await?;
+    c.poll().await?;
+    let friend = c.view()["conversations"][0].clone();
+    assert_eq!(friend["link"], c_link);
+    assert_eq!(friend["unread"], 1);
+    assert_eq!(c.view()["messages"].as_array().unwrap().len(), 2);
+    c.contacts("back", json!({})).await?;
+    assert!(c
+        .contacts(
+            "read",
+            json!({"peer":aid,"link":c_link,"lastId":friend["lastId"]})
+        )
+        .await
+        .is_err());
+    c.clear_for(Some(&aid))?;
+    assert_eq!(c.view()["conversations"], json!([]));
+    assert!(a
+        .contacts("group_create", json!({"name":"重复", "peers":[bid,bid]}))
+        .await
+        .is_err());
+    a.contacts("group_create", json!({"name":"讨论", "peers":[bid,cid]}))
+        .await?;
+    let group = a.view()["activeGroup"].clone();
+    assert!(group.is_string() && a.view()["peer"].is_null());
+    let send = |text: &str| json!({"group": group, "text":text});
+    let open = json!({"group": group});
+    a.contacts("group_send", send("群里第一条")).await?;
+    a.contacts("open", json!({"id":link,"peer":bid})).await?;
+    a.send(&bid, "私聊第一条".into()).await?;
+    // No selected conversation and the new group isn't in B's cached directory.
+    assert!(b.view()["peer"].is_null() && b.view()["directory"]["groups"] == json!([]));
+    b.check_mail();
+    timeout(Duration::from_secs(5), async {
+        while b.view()["conversations"].as_array().unwrap().len() != 2
+            || b.view()["cloud"]["busy"] == true
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+    assert_eq!(b.view()["messages"], json!([]));
+    let rows = b.view()["conversations"].clone();
+    assert!(rows.as_array().unwrap().iter().all(|r| r["unread"] == 1));
+    let direct = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["peer"] == aid)
+        .unwrap();
+    let first = direct["lastId"].clone();
+    assert_eq!(direct["link"], link);
+    let old_read = json!({"peer":aid,"link":link,"lastId":first});
+    assert!(b.contacts("read", old_read.clone()).await.is_err());
+    mobile.poll().await?;
+    assert_eq!(mobile.view()["conversations"].as_array().unwrap().len(), 1);
+    assert_eq!(mobile.view()["conversations"][0]["group"], group);
+    assert_eq!(mobile.view()["conversations"][0]["sender"], aid);
+    c.poll().await?;
+    assert_eq!(c.view()["conversations"][0]["group"], group);
+    b.poll().await?;
+    assert_eq!(b.view()["conversations"], rows);
+
+    let dir = b.dir.clone();
+    drop(b);
+    let b = Chat::open(dir.clone())?;
+    assert_eq!(b.view()["conversations"], json!([]));
+    b.contacts("refresh", json!({})).await?;
+    assert_eq!(b.view()["conversations"], rows);
+    b.contacts("group_open", open.clone()).await?;
+    assert_eq!(b.view()["activeGroup"], group);
+    assert_eq!(b.view()["messages"][0]["sender"], aid);
+    assert_eq!(b.view()["messages"][0]["text"], "群里第一条");
+    let received = b.view()["messages"][0]["id"].clone();
+    let group_read = json!({"group":group,"lastId":received});
+    b.contacts("read", group_read.clone()).await?;
+    b.contacts("read", group_read).await?;
+    b.contacts("group_send", send("乙的回复")).await?;
+    mobile.poll().await?;
+    assert_eq!(
+        mobile.view()["conversations"][0]["unread"],
+        1,
+        "sender's own account is excluded"
+    );
+    a.poll().await?;
+    assert_eq!(a.view()["peer"], bid);
+    assert!(a.view()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|m| m["mine"] == true));
+    assert!(a.view()["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["group"] == group && r["text"] == "乙的回复" && r["unread"] == 1));
+    a.send(&bid, "私聊第二条".into()).await?;
+    b.poll().await?;
+    assert_eq!(b.view()["activeGroup"], group);
+    b.contacts("open", json!({"id":link,"peer":aid})).await?;
+    assert!(b.view()["activeGroup"].is_null());
+    assert_eq!(b.view()["messages"].as_array().unwrap().len(), 2);
+    assert!(b.contacts("read", old_read).await.is_err());
+    let latest = b.view()["messages"][1]["id"].clone();
+    assert!(b
+        .contacts("read", json!({"peer":aid,"lastId":latest}))
+        .await
+        .is_err());
+    assert!(b.view()["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["peer"] == aid && r["unread"] == 2));
+    b.contacts("read", json!({"peer":aid,"link":link,"lastId":latest}))
+        .await?;
+    drop(b);
+    let b = Chat::open(dir)?;
+    b.contacts("refresh", json!({})).await?;
+    assert_eq!(
+        b.view()["conversations"],
+        json!([]),
+        "read history is memory-only"
+    );
+    c.contacts("group_open", open.clone()).await?;
+    c.contacts("group_leave", open.clone()).await?;
+    assert!(c.view()["activeGroup"].is_null());
+    assert_eq!(c.view()["conversations"], json!([]));
+    assert!(c.contacts("group_send", send("过期")).await.is_err());
+    a.contacts("group_leave", open).await?;
+    mobile.contacts("refresh", json!({})).await?;
+    assert_eq!(mobile.view()["conversations"], json!([]));
+    assert_eq!(b.view()["directory"]["groups"].as_array().unwrap().len(), 1);
+    b.contacts("refresh", json!({})).await?;
+    assert_eq!(b.view()["directory"]["groups"], json!([]));
+    for chat in [a, b, c, mobile] {
+        fs::remove_dir_all(&chat.dir)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires Node 22+ and loopback"]
+async fn unusable_batch_and_colliding_sender_ids_do_not_hide_other_messages() -> Result<()> {
+    let (_server, url, _) = fixture("1", false)?;
+    let a = tests::fresh();
+    let b = tests::fresh();
+    let c = tests::fresh();
+    login(&a, &url, "a@example.test", "甲").await?;
+    login(&b, &url, "b@example.test", "乙").await?;
+    login(&c, &url, "c@example.test", "丙").await?;
+    let account = a.view()["directory"]["me"]["code"].clone();
+    for friend in [&b, &c] {
+        friend.contacts("request", json!({"code": account})).await?;
+        a.contacts("refresh", json!({})).await?;
+        let request = a.view()["directory"]["incoming"][0].clone();
+        a.contacts("accept", json!({"peer":request["peer"],"id":request["id"]}))
+            .await?;
+    }
+    let bid = code(&b.secret.public());
+    let cid = code(&c.secret.public());
+    a.contacts("group_create", json!({"name":"讨论", "peers":[bid,cid]}))
+        .await?;
+    let group = a.view()["activeGroup"].clone();
+    let group_id = Uuid::parse_str(group.as_str().unwrap())?;
+    let mailbox = |chat: &Chat| chat.room.lock().unwrap().cloud.mailbox.clone().unwrap();
+    let (pk, sig) = crate::capsule::signed_box(&a.secret);
+    let gateway = mailbox(&c);
+    for i in 0..11 {
+        let id = Uuid::new_v4();
+        let time = if i < 5 { now() - 90_000_000 } else { now() };
+        let mut packet = crate::capsule::seal_offline_capsule(
+            &c.secret,
+            &a.secret.public(),
+            (&pk, &sig),
+            &id,
+            time,
+            "下一批",
+        )?;
+        if (5..10).contains(&i) {
+            packet[71] ^= 1;
+        }
+        gateway
+            .queue(&c.secret, &a.secret.public(), &id, B64.encode(packet))
+            .await?;
+    }
+    let warning = a.poll().await.unwrap_err();
+    assert!(warning.to_string().contains("已跳过 10 条"), "{warning}");
+    assert_eq!(a.view()["conversations"], json!([]));
+    a.poll().await?;
+    assert_eq!(a.view()["conversations"][0]["text"], "下一批");
+
+    let id = Uuid::new_v4();
+    for (sender, other, text) in [(&b, &c, "乙的消息"), (&c, &b, "丙的消息")] {
+        let mut packets = vec![];
+        for recipient in [&a, other] {
+            let (pk, sig) = crate::capsule::signed_box(&recipient.secret);
+            let peer = recipient.secret.public();
+            let raw = crate::capsule::seal_capsule(
+                &sender.secret,
+                &peer,
+                (&pk, &sig),
+                &id,
+                Some(&group_id),
+                now(),
+                text,
+            )?;
+            packets.push(json!({"peer":code(&peer),"packet":B64.encode(raw)}));
+        }
+        mailbox(sender)
+            .request(
+                &sender.secret,
+                "group_send",
+                json!({"group":group,"id":id,"packets":packets}),
+            )
+            .await?;
+        a.poll().await?;
+    }
+    let history = a.view()["messages"].clone();
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_ne!(history[0]["id"], history[1]["id"]);
+    assert!(a
+        .contacts("read", json!({"group":group, "lastId":history[0]["id"]}))
+        .await
+        .is_err());
+    b.contacts("refresh", json!({})).await?;
+    b.contacts("group_leave", json!({"group":group})).await?;
+    a.contacts("refresh", json!({})).await?;
+    let dir = a.dir.clone();
+    drop(a);
+    let a = Chat::open(dir)?;
+    a.contacts("refresh", json!({})).await?;
+    a.contacts("group_open", json!({"group":group})).await?;
+    assert_eq!(a.view()["messages"][0]["text"], "乙的消息");
+    assert_eq!(a.view()["messages"][1]["text"], "丙的消息");
+    assert!(a.view()["conversations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["group"] == group && r["unread"] == 2));
+    for chat in [a, b, c] {
+        fs::remove_dir_all(&chat.dir)?;
+    }
+    Ok(())
+}

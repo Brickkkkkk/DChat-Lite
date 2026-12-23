@@ -10,8 +10,8 @@ Agent 桌面包仅供远程连接自己的电脑。邮箱注册请安装安卓 A
 
 ## 先安装，稍后联网
 
-1. 下载 v0.7.1 的 [DeepChat-Android-0.7.1.apk](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.1/DeepChat-Android-0.7.1.apk) 和 [DeepChat-Agent-Desktop.zip](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.1/DeepChat-Agent-Desktop.zip)，按 [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.7.1/SHA256SUMS) 核对。安卓要求 Android 9 或以上，建议更新系统 WebView。APK 内含手机页面，可离线打开。无需授权读取通讯录、文件、摄像头或短信。
-2. 每台电脑解压一份桌面包，准备 Node.js 22.12 或新版和所需的命令行客户端。也可以使用 Git 标签 v0.7.1 下的 mobile 目录。无需 npm install。进入该目录运行 `node start.mjs --check` 查看识别结果。这个命令不尝试登录，也不开放端口。
+1. 下载 v0.8.0 的 [DeepChat-Android-0.8.0.apk](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/DeepChat-Android-0.8.0.apk) 和 [DeepChat-Agent-Desktop.zip](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/DeepChat-Agent-Desktop.zip)，按 [SHA256SUMS](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.8.0/SHA256SUMS) 核对。安卓要求 Android 9 或以上，建议更新系统 WebView。APK 内含手机页面，可离线打开。无需授权读取通讯录、文件、摄像头或短信。
+2. 每台电脑解压一份桌面包，准备 Node.js 22.12 或新版和所需的命令行客户端。也可以使用 Git 标签 v0.8.0 下的 mobile 目录。无需 npm install。进入该目录运行 `node start.mjs --check` 查看识别结果。这个命令不尝试登录，也不开放端口。
 3. 私网准备好后，Mac 双击 `Start-Mac.command`，Windows 双击 `Start-Windows.cmd`，或运行 `node start.mjs --setup`。给电脑命名、选择要授权的客户端、输入走私网的 HTTPS 根网址。电脑监听本机 127.0.0.1，填写网址不会自动部署代理。留空时仅供在电脑自己的浏览器测试。
 4. 保持程序在前台运行。在安卓「添加电脑」中输入电脑显示的完整 HTTPS 地址和 8 位一次性配对码。每台电脑各配一次。请核对网址，配对码在 5 分钟后或尝试 5 次后失效。电脑终端按 p 并回车可换码。不要把配对码交给聊天对象、模型或公开服务。
 5. 打开联系人，发「只回复一个字，好」。点「新会话」可重新开始，不加载桌面旧对话。电脑关机、网络不通或程序退出时，联系人会标记离线，手机不会积压或自动执行旧指令。
@@ -19,7 +19,7 @@ Agent 桌面包仅供远程连接自己的电脑。邮箱注册请安装安卓 A
 ## 配置客户端
 
 - **Codex** 安装并登录 [Codex CLI](https://developers.openai.com/codex/cli/)。程序使用 [App Server](https://learn.chatgpt.com/docs/app-server) 的标准输入输出接口，要求临时只读会话，禁用自动批准，读取 ChatGPT 限额和可用积分。API 账户和不返回数值的订阅无法推算余额。
-- **DSH** 使用 [dsh --profile acp](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cli-help.md)。请在电脑上先确认该配置已选好供应商且可用。查询 DSH 登录钱包时，需在当前用户的 DSH 桌面端安装并启用 v0.7.1 版 DeepChat 侧栏插件并保持登录。插件在本机短暂交换充值和赠金摘要，不向手机发送登录凭据。如实际使用的是 DeepSeek API 账户，可以显式指定 `--dsh-api-env DEEPSEEK_API_KEY`，值取自电脑已设置的同名环境变量，仅向本机 DSH 和 [DeepSeek 官方接口](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/) 提供。请勿把密钥本身放进命令或手机。DSH 切换其它供应商时，DeepSeek 钱包可能与实际扣费账户不同。
+- **DSH** 使用 [dsh --profile acp](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/cli-help.md)。请在电脑上先确认该配置已选好供应商且可用。查询 DSH 登录钱包时，需在当前用户的 DSH 桌面端安装并启用 v0.8.0 版 DeepChat 侧栏插件并保持登录。插件在本机短暂交换充值和赠金摘要，不向手机发送登录凭据。如实际使用的是 DeepSeek API 账户，可以显式指定 `--dsh-api-env DEEPSEEK_API_KEY`，值取自电脑已设置的同名环境变量，仅向本机 DSH 和 [DeepSeek 官方接口](https://api-docs.deepseek.com/zh-cn/api/get-user-balance/) 提供。请勿把密钥本身放进命令或手机。DSH 切换其它供应商时，DeepSeek 钱包可能与实际扣费账户不同。
 - **Antigravity** 需要 [Antigravity CLI](https://antigravity.google/docs/cli/acp/)，推荐 1.6.2。先在电脑终端运行 `agy` 并完成本机授权。对话使用 `agy acp --sandbox`。查询[模型组额度](https://antigravity.google/docs/cli/commands/usage/)需要 CLI 1.5.22 或更新的 1.x 版本。仅在能识别[积分](https://antigravity.google/docs/cli/commands/credits/)时显示额外点数。请核对 CLI 的登录账户与桌面端一致。
 - 自动查找 PATH 以及 Mac 的常见程序目录。可用 `--codex`、`--dsh`、`--antigravity` 指定经确认的绝对可执行文件路径。Windows 当前要求原生 .exe，不能直接使用 .cmd 或 PowerShell 包装器。
 
