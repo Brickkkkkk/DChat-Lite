@@ -94,7 +94,7 @@ async function charge(tx, device, count, now) {
   tx.set(SENDS, quota)
 }
 
-async function sendGroup(tx, roster, device, keys, { group, id, packets }, now) {
+async function sendGroup(tx, roster, device, keys, { group, id, packets }, now, notify) {
   const peers = new Set(keys.map(k => k.peer))
   if (packets.length !== peers.size || packets.some(p => !peers.has(p.peer)))
     throw new Failure(409, 'group_changed')
@@ -108,13 +108,14 @@ async function sendGroup(tx, roster, device, keys, { group, id, packets }, now) 
     tx.set(feed(roster.devices[peer]) + '/' + randomUUID(), {
       peer: device, sender, group, messageId: id, packet, deliverUntil: expiresAt, expiresAt
     })
+    notify.push(roster.devices[peer].epoch)
   }
   return {}
 }
 
 // The original path remains authoritative for direct messages. A receipt
 // points at it, so either version can acknowledge without a second ciphertext.
-async function sendDirect(tx, device, from, to, link, { id, packet }, now) {
+async function sendDirect(tx, device, from, to, link, { id, packet }, now, notify) {
   const path = direct(from, to, link) + '/' + id
   if (await tx.get(path)) return {}
   await charge(tx, device, 1, now)
@@ -125,6 +126,7 @@ async function sendDirect(tx, device, from, to, link, { id, packet }, now) {
     tx.set(feed(to) + '/' + row.receipt, {
       peer: device, sender: from.epoch, link: link.id, messageId: id, deliverUntil: expiresAt, expiresAt
     })
+    notify.push(to.epoch)
   }
   tx.set(path, row)
   return {}
@@ -228,12 +230,12 @@ async function inbox(tx, roster, people, device, own, receipts, now) {
   return receipts ? {} : { messages: result }
 }
 
-export async function deliver(tx, action, body, roster, people, device, own, now) {
+export async function deliver(tx, action, body, roster, people, device, own, now, notify) {
   if (action === 'inbox' || action === 'inbox_ack')
     return inbox(tx, roster, people, device, own, body.receipts, now)
   if (action === 'group_keys' || action === 'group_send') {
     const keys = keysFor(roster, people, device, own, body.group)
-    return action === 'group_keys' ? { keys } : sendGroup(tx, roster, device, keys, body, now)
+    return action === 'group_keys' ? { keys } : sendGroup(tx, roster, device, keys, body, now, notify)
   }
   const me = roster.devices[device]
   const target = people.get(owner(roster, body.peer))?.profile
@@ -246,7 +248,7 @@ export async function deliver(tx, action, body, roster, people, device, own, now
     throw new Failure(404, 'peer_not_enrolled')
   }
   if (action === 'key') return { box: peer.box, keySig: peer.keySig }
-  if (action === 'send') return sendDirect(tx, device, me, peer, link, body, now)
+  if (action === 'send') return sendDirect(tx, device, me, peer, link, body, now, notify)
   const path = direct(peer, me, link)
   if (action === 'ack') return acknowledge(tx, path, me, body.ids)
   const rows = await tx.live(path, new Date(now), 10)

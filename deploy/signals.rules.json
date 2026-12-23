@@ -1,0 +1,11 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "signals": {
+      "$channel": {
+        ".read": "$channel.matches(/^[0-9a-f]{64}$/) && data.exists() && data.isString() && data.val().matches(/^[0-9a-f]{32}$/)"
+      }
+    }
+  }
+}

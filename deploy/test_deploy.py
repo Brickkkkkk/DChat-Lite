@@ -143,7 +143,7 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual({p.name for p in source.iterdir()}, {
                 "Dockerfile", "server.js", "mailbox.js", "protocol.js", "http.js",
                 "firestore.js", "package.json", "package-lock.json", "email.js", "accounts.js",
-                "captcha.js", "codes.js", "mailer.js", "delivery.js"
+                "captcha.js", "codes.js", "mailer.js", "delivery.js", "signals.js"
             })
         results = {
             "billing projects describe sample-cloud": {"billingEnabled": self.billing,

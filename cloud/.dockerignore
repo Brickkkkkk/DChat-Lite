@@ -6,6 +6,7 @@
 !server.js
 !mailbox.js
 !delivery.js
+!signals.js
 !protocol.js
 !http.js
 !firestore.js

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Failure, inviteKey, validate } from './protocol.js'
 import { capacity, detach, enroll, legacy, login, owner, pair, profiles, recent, setName, users } from './accounts.js'
 import { createGroup, deliver, groupsFor, leaveGroup, pruneGroups } from './delivery.js'
+import { createSignals } from './signals.js'
 
 const DAY = 86_400_000
 const MEMBERS = 'dchat_control/members'
@@ -129,7 +130,7 @@ async function edit(tx, roster, people, { device, nonce }, action, body, now) {
   return result
 }
 
-async function apply(tx, action, signed, body, roster, now, auth, verified) {
+async function apply(tx, action, signed, body, roster, now, auth, verified, notify) {
   const { device } = signed
   if (roster.paused === true) throw new Failure(503, 'paused')
   // Snapshot only enrollments predating the receipt index. The first roster
@@ -152,7 +153,7 @@ async function apply(tx, action, signed, body, roster, now, auth, verified) {
   if (['profile', 'request', 'accept', 'decline', 'cancel', 'remove',
     'leave', 'revoke', 'group_create', 'group_leave'].includes(action))
     return edit(tx, roster, people, signed, action, body, now)
-  return deliver(tx, action, body, roster, people, device, own, now)
+  return deliver(tx, action, body, roster, people, device, own, now, notify)
 }
 
 // Reserve a small block atomically so idle polls need no writes. A cold start
@@ -184,8 +185,9 @@ function requestBudget(store, path = REQUESTS, limit = MAX_REQUESTS, block = BLO
   }
 }
 
-export async function createMailbox(store, secret, clock = Date.now, auth = null) {
+export async function createMailbox(store, secret, clock = Date.now, auth = null, realtime) {
   const key = inviteKey(secret)
+  const signals = createSignals(key, realtime)
   let known = new Set(Object.keys((await store.readMembers())?.devices ?? {}))
   let refreshed = auth ? -Infinity : clock()
   const acquire = requestBudget(store)
@@ -244,16 +246,30 @@ export async function createMailbox(store, secret, clock = Date.now, auth = null
       verified = { account: result.account, grant: result.grant }
     }
     await acquire(now)
-    const result = await store.transaction(async tx => {
+    // Firestore may run this callback more than once. Carry effects only from
+    // the final attempt and publish only after a successful commit.
+    const { result, notify, retired, enrollment } = await store.transaction(async tx => {
       const roster = await tx.get(MEMBERS) ?? {}
       roster.devices ??= {}
-      return apply(tx, action, request, body, roster, now, auth, verified)
+      const notify = []
+      const retired = action === 'leave' ? roster.devices[device]?.epoch :
+        action === 'revoke' ? roster.devices[body.peer]?.epoch : undefined
+      const result = await apply(tx, action, request, body, roster, now, auth, verified, notify)
+      const enrollment = result.me ? roster.devices[device].epoch : undefined
+      return { result, notify, retired, enrollment }
     })
     if (result instanceof Failure) throw result
     if (action === 'enroll' || action === 'email_login') known.add(device)
     if (action === 'leave' || action === 'revoke') {
       known.delete(action === 'leave' ? device : body.peer)
       if (auth) refreshed = -Infinity
+    }
+    if (signals) {
+      if (enrollment) {
+        const signal = await signals.url(enrollment)
+        if (signal) result.signal = signal
+      }
+      await signals.publish(notify, retired)
     }
     return result
   }

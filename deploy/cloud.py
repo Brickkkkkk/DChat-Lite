@@ -365,7 +365,7 @@ class Cloud:
         with tempfile.TemporaryDirectory(prefix="dchat-source-") as directory:
             for name in ("Dockerfile", "package.json", "package-lock.json", "server.js",
                          "mailbox.js", "protocol.js", "http.js", "firestore.js", "email.js", "accounts.js",
-                         "captcha.js", "codes.js", "mailer.js", "delivery.js"):
+                         "captcha.js", "codes.js", "mailer.js", "delivery.js", "signals.js"):
                 path = SOURCE / name
                 require(path.is_file() and not path.is_symlink(), "Invalid source file: " + name)
                 output = Path(directory) / name

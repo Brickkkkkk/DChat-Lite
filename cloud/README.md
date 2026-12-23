@@ -55,6 +55,32 @@ dchat-lite-v1
 
 `inbox` 返回 `{messages:[{receipt,peer,id,packet,link}]}`，群消息将 `link` 换成 `group`。两者分别指向当前好友关系和群聊，`peer` 是发送设备。客户端应校验并区分会话与发送设备，按 `receipt` 确认。私信与旧版 `poll` 共享同一份密文，任一接口确认后均停止投递。服务升级前尚未过期的好友私信会按批补建索引，每次收件最多检查 12 台旧发送设备，保留原始过期时间。未开通资料的旧版配对继续用 `poll` 收件。
 
+## 实时提醒
+
+可选环境变量 `DCHAT_SIGNAL_ORIGIN` 指向专用 Firebase Realtime Database 的 HTTPS 根地址，域名格式为 `<db>.<region>.firebasedatabase.app` 或 `<db>.firebaseio.com`，末尾不带斜杠。不配置时沿用原收件接口。Cloud Run 使用运行时身份的短期凭据。若指定 `DCHAT_SIGNAL_WRITER`，仅用该服务账号通过 IAM Credentials 获取带 `firebase.database` 和 `userinfo.email` 作用域的短期令牌。不要上传私钥或把服务账号凭据放进客户端。
+
+对专用数据库关闭客户端写入和目录读取。只允许知道完整路径的客户端读取已存在的单个通道。示例规则如下，切勿用它覆盖其他应用的数据规则。
+
+```json
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "signals": {
+      "$channel": {
+        ".read": "$channel.matches(/^[0-9a-f]{64}$/) && data.exists() && data.isString() && data.val().matches(/^[0-9a-f]{32}$/)"
+      }
+    }
+  }
+}
+```
+
+成功登录、查询或更新目录时，若本人已开通资料且通道可用，返回结果中会出现可选的 `signal`。该 HTTPS 地址只用于本机 SSE 订阅。完整链接可用于观察该设备的提醒时间，请勿展示、记录或共享。Firebase 能观察连接及更新时间。通道由本次设备登记标识和服务密钥派生，重新登记后更换。退出或撤销设备时尝试删除对应通道。
+
+服务使用带 `If-Match: null_etag` 的条件写入初始化通道，已有值不会被覆盖。每次首次提交好友私信或群消息后，以一次 PATCH 分别更新各收件设备的值。每台收件设备只保留一个随机的 32 位小写十六进制值。全零表示还没有提醒。数据库中不写入聊天正文、密文、消息编号、好友码、群名或设备码。
+
+客户端通过 `Accept: text/event-stream` 监听这个地址，值变化时立即调用原来的签名 `inbox`，使用 `inbox_ack` 确认。多次更新可合并为一次收件。提醒本身不表示送达或已读。网络异常、云端请求超时、断线重连或达到连接上限时，客户端仍需补收未过期的信箱消息。
+
 ## 邮箱和设备
 
 邮箱登录后的目录另含本人的 `devices`，好友条目的 `devices` 为当前可用的设备公钥列表，空列表表示暂无设备。使用选定的设备公钥查密钥和投递。退出或撤销只移除该设备的信箱权限，保留账号、好友和设备首次绑定关系，不会远程擦除本地数据。安卓内置页面的来源为 `https://appassets.androidplatform.net`，预检放行只用于跨域请求，实际请求仍须签名。

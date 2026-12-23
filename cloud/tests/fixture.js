@@ -5,11 +5,11 @@ import { memoryStore } from './memory.js'
 const random = size => randomBytes(size).toString('hex')
 const packet = (size = 134) => Buffer.concat([Buffer.of(1), randomBytes(size - 1)]).toString('base64url')
 
-async function fixture(store = memoryStore(), auth = null) {
+async function fixture(store = memoryStore(), auth = null, realtime) {
   let now = Date.now()
   const secret = random(32)
   const clock = () => now
-  let dispatch = await createMailbox(store, secret, clock, auth)
+  let dispatch = await createMailbox(store, secret, clock, auth, realtime)
 
   function invite(seconds = 600) {
     const prefix = Math.floor(now / 1000) + seconds + '.' + random(16)
@@ -48,7 +48,7 @@ async function fixture(store = memoryStore(), auth = null) {
     tick(ms) { now += ms },
     async restart(next = auth) {
       auth = next
-      dispatch = await createMailbox(store, secret, clock, auth)
+      dispatch = await createMailbox(store, secret, clock, auth, realtime)
     }
   }
 }
