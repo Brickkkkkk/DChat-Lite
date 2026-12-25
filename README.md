@@ -1,32 +1,34 @@
 <img src="mobile/public/logo.png" width="88" alt="DeepChat 蓝色水母">
 
-# DeepChat · 消息、好友和个人 Agent
+# DeepChat · 和好友聊天，也能联系自己的 Agent
 
-**和好友聊天**，安卓直接点「会话」，通过双方共用的信箱收发文字，无需配对电脑。桌面端支持 **Codex、WorkBuddy 和 DeepSeek Harness（DSH）**，两台电脑也可以免注册直接配对。
+在 **DeepSeek Harness（DSH）、Codex 或 WorkBuddy** 里打开 DeepChat，就能和好友私聊、建群。你用 Mac 上的 Codex，对方用 Windows 上的 WorkBuddy，也能直接聊。出门后，安卓手机既能收发好友消息，也能联系家里电脑上的 Agent。
 
-**联系自己的 Agent**，在安卓的「联系人」中选择不同电脑上的 Codex、DSH 或 Antigravity，查看余额与重置时间。每台电脑需单独授权。登录好友账号不会开放电脑控制。
-
-[下载安卓 APK](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/DeepChat-Android-0.9.0.apk) · [桌面私聊插件](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.9.0) · [Agent 电脑端](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/DeepChat-Agent-Desktop.zip) · [安卓安装与构建](android/README.md)
-
-**邮箱登录 / 注册**　打开 DeepChat，输入邮箱和图中 **4 位数字**，获取邮件后在原设备输入 **6 位验证码**。首次验证成功自动注册。GitHub 正式安装包已连接公共试用服务，无需填写地址或邀请码。 [登录步骤](USAGE.md#邮箱登录和好友)
-
-**实时提醒**　私聊、群聊共用一个实时连接，收件无需点开好友。安卓登录后点「会话 → 好友 → 后台提醒 → 开启」，允许通知即可。常驻提醒可以关闭，无需 Google Play 服务。锁屏不显示正文，深度休眠或限制后台联网会影响及时性。[查看说明](USAGE.md#群聊和未读消息)
-
-**登录后的首页**　「会话」按最近消息排序，私聊和群聊分别显示未读数。点「好友」查看自己的好友码，和朋友交换 16 位好友码，一方申请、另一方同意。点「建群」或「发起群聊」，选择 2 至 7 位好友，输入群名即可创建。
-
-**公共试用限额**　全站最多 80 个账号、120 台设备，每个账号最多 5 台设备。滚动 24 小时内最多发送 30 封验证码邮件、接入 15 台新设备，注册和登录共用发信额度。每个邮箱最多 3 封，间隔至少 60 秒。单账号好友和双向申请合计最多 38 项。达到上限可能暂时无法注册或登录。
+[下载桌面插件](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.9.0) · [下载安卓 APK](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/DeepChat-Android-0.9.0.apk) · [在 DSH 中安装](#在-dsh-中搜索) · [让 Agent 帮我安装](#交给-agent-安装)
 
 ## 消息与好友
 
-- **两台电脑直接聊**　打开各自的私聊页，互换 64 位设备码，双方确认即可。对方离线时，本机会加密保存待发文字，双方打开私聊页并连上后自动发送。免注册，无需 Cloud Run。
-- **手机与电脑跨端聊**　双方加入同一信箱。点「好友」，使用邮箱登录，私下交换 16 位好友码，申请并同意。对方有多台设备时，选择具体收件设备。信箱内的加密留言最多可领取 24 小时。
-- **同一账号多端登录**　同步昵称、好友码和好友关系。密钥、聊天记录和待发队列留在各台设备上。已有 v0.5 桌面好友时，先在原电脑绑定邮箱，再登录手机。[使用与迁移](USAGE.md)
+**邮箱登录，交换好友码就能聊。** 首次用邮箱验证码登录会自动注册，无需邀请码或服务地址。打开「好友」，交换 16 位好友码，一方申请、另一方同意即可。好友有多台设备时，可以选择把私信发到对方的电脑还是手机。
 
-DeepChat 原名 DChat Lite，插件标识和程序名仍使用 `dchat-lite`。同一台电脑上的私聊插件共用本地服务，请[一起升级](INSTALL.md#从-dchat-lite-升级)，保留设备码和配对。v0.9.0 包含 v0.6.1 的 DSH 兼容性修复。
+- **会话列表和未读提醒。** 只要聊天界面开着，所有会话都会实时收消息，无需逐个点开好友。最近有消息的会话排在最上面，私聊和群聊分别显示未读数。
+- **随手建个小群。** 点「发起群聊」，选 2 至 7 位好友，输入群名，就能开始 3 至 8 人的文字群聊。
+- **安卓后台提醒。** 在「会话 → 好友 → 后台提醒」中开启。通知只显示「你有新消息」，不显示正文。无需 Google Play 服务，常驻提醒随时可关。系统休眠或限制联网时提醒可能延迟。
+- **多端登录。** 同一个邮箱登录后，昵称、好友和群成员身份会同步。聊天记录和已读状态按设备分开。在「我的设备」里可以让其他设备退出。
+- **两台电脑免注册直连。** 双方互换设备码并确认后即可 P2P 私聊。对方离线时，待发文字会加密保存在本机，双方重新打开聊天页并连上后自动发送。
 
-DeepChat adds direct messages, group chats and unread counts to the DeepSeek Harness (DSH) sidebar. Chat with people using DSH, Codex, WorkBuddy or Android. Two desktops can also pair without an account for P2P text chat with an encrypted local outbox.
+目前支持文字消息。已读历史只保留在内存中，退出服务后会清空。公共试用期间注册和验证码有数量限制。[登录与加好友](USAGE.md#邮箱登录和好友) · [群聊、提醒与使用限额](USAGE.md#群聊和未读消息) · [直连配对](USAGE.md#两台电脑免注册直接配对)
 
-[在 DSH 中搜索和安装](#在-dsh-中搜索) · [Install in DSH](#在-dsh-中搜索)
+## 手机联系 Agent
+
+把不同电脑上的 **Codex、DSH 和 Antigravity** 加到安卓「联系人」。即使两台电脑都在用 Codex，也能分别点开「Mac 上的 Codex」和「家里 PC 上的 Codex」，各聊各的。
+
+> **发给 Mac 上的 Codex**　帮我看一下这个项目最近一次提交改了什么，三行说完。
+
+- **简短回复。** 默认开启独立会话，不载入桌面旧对话，要求 Agent 在三行内回答。Codex 使用临时只读会话。
+- **查看余额。** 联系人页显示可用额度摘要。点「账户余额」查看各来源提供的剩余比例、重置时间、积分或金额。客户端没有返回的数据会标为未同步。
+- **按电脑授权。** 每台电脑单独配对，可随时撤销。好友聊天无需配对电脑，添加好友也不会开放电脑访问权限。
+
+[下载 Agent 电脑端](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/DeepChat-Agent-Desktop.zip) · [配置私网 HTTPS 和手机配对](mobile/README.md) · [安卓安装说明](android/README.md)
 
 ## 交给 Agent 安装
 
@@ -42,31 +44,9 @@ DeepChat adds direct messages, group chats and unread counts to the DeepSeek Har
 
 [下载 v0.9.0 安装包](https://github.com/Brickkkkkk/DeepChat/releases/tag/v0.9.0) · [手动安装与卸载](INSTALL.md) · [配对和隐私说明](USAGE.md)
 
-## 什么时候需要自建信箱
-
-使用官方安装包聊天不需要部署服务器。需要单独管理注册、服务容量或数据时，可以[自建服务](DEPLOY.md)。
-
-| 注册模式 | 如何加入 |
-| --- | --- |
-| 邀请制（默认） | 向管理员索取一次性邀请。 |
-| 私人模式 | 管理员先把允许登录的邮箱加入名单，名单为空时关闭登录。 |
-| 开放注册 | 可用邮箱注册，预设了地址的客户端会直接进入登录页。 |
-
-**自建服务的默认上限。** 图形码只能阻挡部分简单脚本。每滚动 24 小时整个信箱最多发 5 封登录邮件，每个邮箱最多 3 封。信箱最多容纳 20 个账号、合计 20 台设备，每个账号最多 5 台。加入信箱后仍要互加好友才能私聊。请勿公开邀请、验证码、登录链接、密钥或身份目录。云资源可能产生费用。[部署、预算与停用](DEPLOY.md)
-
-仅需部署基础信箱时，可把下面这句话交给 Agent。启用验证码还要完成上述发信配置。
-
-> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/DEPLOY.md 使用已启用结算的项目 PROJECT_ID 部署私有信箱。验证服务后停止，不要新开结算、创建邀请或读取密钥。
-
-## 手机联系 Agent
-
-在每台电脑运行独立的 Node.js 22.12+ 服务，通过可信私网 HTTPS 与手机配对。默认新开简报会话，不载入桌面旧对话。[配置和配对](mobile/README.md)
-
-> 请按 https://github.com/Brickkkkkk/DeepChat/blob/v0.9.0/mobile/README.md 安装 DeepChat Agent 电脑端。核对发布包并运行 --check 即可，不要配置网络或代我配对。
-
 ## 在 DSH 中搜索
 
-在支持[自定义插件索引](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.zh.md)的版本中，启用该实验性插件，进入「插件 → 发现 → 添加索引源」，粘贴下面的地址。此源由本项目维护，仅含 DeepChat。
+在 [dsh.fish](https://dsh.fish/a/dsh-plugin-dchat-lite) 搜索 `DeepChat`，或在 DSH 中启用[自定义插件索引](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/user/guide/plugin-market.zh.md)，进入「插件 → 发现 → 添加索引源」，粘贴下面的地址。
 
 ```text
 https://raw.githubusercontent.com/Brickkkkkk/DeepChat/main/index.json
@@ -80,13 +60,17 @@ On Apple silicon Macs and Windows x64, add the URL above as a custom index under
 dsh plugin --profile desktop add github:Brickkkkkk/DeepChat#v0.9.0
 ```
 
+## 升级与隐私
+
+- DeepChat 原名 DChat Lite，沿用原设备身份和插件标识。同一台电脑上的插件请[一起升级](INSTALL.md#从-dchat-lite-升级)，保留原配对。
+- 和好友聊天时，请在 DeepChat 面板里输入消息。插件不会把聊天正文交给 Agent。能读取屏幕、键盘输入或本机流量的程序仍可能看到内容。[隐私说明](USAGE.md#私密性边界)
+- 安装前请核对[校验清单](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/SHA256SUMS)。桌面安装包未做发行签名和公证，请保留系统安全检查。
+
+<details>
+<summary>DSH 插件权限和开发说明</summary>
+
 **插件使用的 DSH 服务**　客户端通过 `@deepseek-ai/dsh-client-ui-slots` 注册侧栏和面板。打开面板时，插件通过宿主 `webServer` 的本机认证接口启动随包提供的聊天程序。可选的 `deepseekAccount` 服务用于响应已配对手机发起的 DSH 余额查询。
 
-## 使用边界
+[源码与验证](USAGE.md#源码与验证)
 
-- 免注册模式保留一个固定 P2P 配对。登录后可与多位好友私聊、创建 3 至 8 人的文字群聊。打开聊天界面即可实时收取各会话的消息，安卓可选常驻后台提醒。支持文字，暂不支持文件。已读历史只留在内存，未读信箱消息最多加密缓存 100 条、24 小时。桌面端另可保存 100 条本机待发消息。
-- 私信请在私聊页输入。插件只提供打开入口，不能防止获得屏幕、浏览器或本机访问权限的程序看到页面。配对后使用 [iroh 的第三方发现和中继服务](https://docs.iroh.computer/deployment/security-privacy)，中继转发加密数据，网络地址和通信时间等元数据仍可能可见。受管理的电脑上，屏幕、输入和本机 HTTP 流量可能被读取。敏感聊天请用个人设备。
-- 如果需要接续已有的桌面会话，也可以使用 [Codex 官方远程连接](https://learn.chatgpt.com/docs/remote-connections)。在手机专用的新会话输入 `$mobile-brief`，默认要求少读上下文并用三行以内答复。该技能不控制客户端的历史加载。
-- 安卓 APK 升级前请核对签名和[校验清单](https://github.com/Brickkkkkk/DeepChat/releases/download/v0.9.0/SHA256SUMS)。桌面安装包未做发行签名和公证。Windows 宿主加载与异地网络连接请按实际环境验证。请保留系统安全检查。
-
-开发与测试见 [源码与验证](USAGE.md#源码与验证)。GitHub Release 工作流负责在 macOS 和 Windows 构建、测试并将两个平台的原生程序放入仓库根插件的 `bin/`。安装无需编译或运行 npm 构建脚本。
+</details>
