@@ -24,7 +24,9 @@
 
 DeepChat 原名 DChat Lite，插件标识和程序名仍使用 `dchat-lite`。同一台电脑上的私聊插件共用本地服务，请[一起升级](INSTALL.md#从-dchat-lite-升级)，保留设备码和配对。v0.9.0 包含 v0.6.1 的 DSH 兼容性修复。
 
-Lightweight one-to-one P2P text chat for DeepSeek Harness, Codex and WorkBuddy. Messages wait in an encrypted local queue and send automatically when both chat panels reconnect.
+DeepChat adds direct messages, group chats and unread counts to the DeepSeek Harness (DSH) sidebar. Chat with people using DSH, Codex, WorkBuddy or Android. Two desktops can also pair without an account for P2P text chat with an encrypted local outbox.
+
+[在 DSH 中搜索和安装](#在-dsh-中搜索) · [Install in DSH](#在-dsh-中搜索)
 
 ## 交给 Agent 安装
 
@@ -70,11 +72,15 @@ Lightweight one-to-one P2P text chat for DeepSeek Harness, Codex and WorkBuddy. 
 https://raw.githubusercontent.com/Brickkkkkk/DeepChat/main/index.json
 ```
 
-搜索 `DeepChat`、`私聊` 或 `WorkBuddy`。核对安装来源是 `Brickkkkkk/DeepChat`。也可通过已初始化的桌面配置直接安装，先完全退出 DSH。
+搜索 `DeepChat`、`群聊` 或 `WorkBuddy`。有同名插件时，请核对作者 `Brickkkkkk`、仓库 `Brickkkkkk/DeepChat` 和包名 `dsh-plugin-dchat-lite`。如果已经安装，无需再添加。通过命令行安装前请先初始化桌面配置并完全退出 DSH。
+
+On Apple silicon Macs and Windows x64, add the URL above as a custom index under Plugins → Discover, or close DSH Desktop and run the command below. Check that the source is `Brickkkkkk/DeepChat`.
 
 ```sh
-dsh plugin --profile desktop add "github:Brickkkkkk/DeepChat#v0.9.0"
+dsh plugin --profile desktop add github:Brickkkkkk/DeepChat#v0.9.0
 ```
+
+**插件使用的 DSH 服务**　客户端通过 `@deepseek-ai/dsh-client-ui-slots` 注册侧栏和面板。打开面板时，插件通过宿主 `webServer` 的本机认证接口启动随包提供的聊天程序。可选的 `deepseekAccount` 服务用于响应已配对手机发起的 DSH 余额查询。
 
 ## 使用边界
 
